@@ -46,7 +46,7 @@ if [ -n "$override" ]; then
   version="$override"
 fi
 
-out="dist/digest-for-bilibili-${version}.zip"
+out="dist/video-digest-${version}.zip"
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

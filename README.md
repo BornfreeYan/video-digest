@@ -1,6 +1,15 @@
-# Digest for Bilibili
+# Video Digest
 
-本项目是Digest for Bilibili的改版，主要修改内容：
+一个扩展同时覆盖 B 站与 YouTube 视频页（YouTube 适配进行中），把字幕变成可读、可问、可带走的学习材料。
+
+来源与许可见 [NOTICE.md](NOTICE.md)：本项目 fork 自
+[biuworks/bilibili-digest](https://github.com/biuworks/bilibili-digest)（MIT），
+上游蓝本是 [zarazhangrui/youtube-digest](https://github.com/zarazhangrui/youtube-digest)（MIT）。
+设计与里程碑见 [docs/video-digest-PRD.md](docs/video-digest-PRD.md)。
+
+## 本 fork 相对上游的改动
+
+原本的 bilibili-digest 改版说明（页内悬浮面板等）：
 
 本次修改将插件原来的 **Chrome 原生侧边栏改为 B 站网页内的悬浮面板**，保留原有字幕、概览、问答、笔记等功能，并优化了使用体验：
 

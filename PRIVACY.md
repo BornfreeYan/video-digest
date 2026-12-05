@@ -1,6 +1,6 @@
 # 隐私政策
 
-**Digest for Bilibili**（以下称「本扩展」）
+**Video Digest**（以下称「本扩展」）
 生效日期：2026 年 8 月 13 日
 适用范围：Chrome 与 Edge 上分发的版本，两者是同一份代码，行为完全一致。
 
@@ -65,18 +65,18 @@
 ## 政策变更
 
 若数据处理方式发生变化，会在更新前修改本文件并同步更新商店的数据披露。
-本文件的历史修改可在 [GitHub 仓库](https://github.com/biuworks/bilibili-digest/commits/main/PRIVACY.md)
+本文件的历史修改可在 [GitHub 仓库](https://github.com/BornfreeYan/video-digest/commits/main/PRIVACY.md)
 的提交记录中完整查看。
 
 ## 联系方式
 
-问题与反馈请提交至 [GitHub Issues](https://github.com/biuworks/bilibili-digest/issues)。
+问题与反馈请提交至 [GitHub Issues](https://github.com/BornfreeYan/video-digest/issues)。
 
 ---
 
 ## English Summary
 
-**Digest for Bilibili** has no backend. The developer receives no data whatsoever.
+**Video Digest** has no backend. The developer receives no data whatsoever.
 This policy covers both the Chrome and the Edge build — they are the same code.
 
 - **No collection**: no personal identifiers, no analytics, no tracking, no ads, no

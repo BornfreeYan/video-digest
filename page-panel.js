@@ -153,11 +153,11 @@
     bubble.addEventListener("focus", show);
     draggable(bubble);
     const panel = document.createElement("section"); panel.className = "panel";
-    panel.setAttribute("aria-label", "Digest for Bilibili 悬浮面板");
+    panel.setAttribute("aria-label", "Video Digest 悬浮面板");
     panel.addEventListener("pointerenter", () => { overPanel = true; cancelCollapse(); });
     panel.addEventListener("pointerleave", () => { overPanel = false; scheduleCollapse(); });
     const bar = document.createElement("div"); bar.className = "bar"; bar.title = "拖动移动面板";
-    const title = document.createElement("span"); title.className = "title"; title.textContent = "Digest for Bilibili";
+    const title = document.createElement("span"); title.className = "title"; title.textContent = "Video Digest";
     const actions = document.createElement("div"); actions.className = "actions";
     const pin = document.createElement("button"); pin.className = "pin"; pin.type = "button";
     pin.addEventListener("click", () => { pinned = !pinned; paint(); if (pinned) show(); else scheduleCollapse(); saveLayout({ pinned }); });

@@ -1,8 +1,8 @@
 {
-  "name": "bilibili-digest",
+  "name": "video-digest",
   "version": "0.4.6",
   "private": true,
-  "description": "Turn Bilibili videos into learning resources: transcripts, punctuation repair, bilingual subtitles, AI overviews, and timestamped notes. Bilibili port of youtube-digest.",
+  "description": "Turn videos into learning resources: transcripts, punctuation repair, bilingual subtitles, AI overviews, and timestamped notes. Currently Bilibili; YouTube support in progress. Fork of bilibili-digest.",
   "license": "MIT",
   "scripts": {
     "test": "node --test tests/*.test.js",

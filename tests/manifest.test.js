@@ -25,7 +25,7 @@ test("商店主语言声明为简体中文并随安装包发布本地化消息",
   assert.equal(manifest.name, "__MSG_extensionName__");
   assert.equal(manifest.description, "__MSG_extensionDescription__");
 
-  assert.equal(localizedMessages.extensionName.message, "Digest for Bilibili");
+  assert.equal(localizedMessages.extensionName.message, "Video Digest");
   assert.ok(localizedMessages.extensionDescription.message.length > 0);
   assert.ok(localizedMessages.extensionDescription.message.length <= 132);
   assert.match(readText("scripts/package.sh"), /DIRS=\([^)]*_locales[^)]*\)/);
@@ -44,7 +44,7 @@ test("是一份 MV3 清单", () => {
 
   const listing = readText("STORE-LISTING.md");
   assert.ok(
-    listing.includes(`digest-for-bilibili-${manifest.version}.zip`),
+    listing.includes(`video-digest-${manifest.version}.zip`),
     "STORE-LISTING.md 的安装包文件名还是旧版本号",
   );
 });
