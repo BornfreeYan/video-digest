@@ -1366,3 +1366,52 @@ test("缺省的 platform 仍然按 B 站处理，老消息不受影响", async (
   );
   assert.ok("success" in result);
 });
+
+test("YouTube 的 AI 翻译兜底借页面身份取字幕，不报 INVALID_BVID", async () => {
+  const urls = [];
+  const ctx = createBackground({
+    aiReply: () => ({ translations: [] }),
+    tabFetchReply: (message) => {
+      urls.push(message.url);
+      if (message.url.includes("/youtubei/")) {
+        return {
+          status: 200,
+          contentType: "application/json",
+          text: JSON.stringify({
+            playabilityStatus: { status: "OK" },
+            videoDetails: { title: "t", author: "a", lengthSeconds: "30" },
+            captions: { playerCaptionsTracklistRenderer: { captionTracks: [
+              { baseUrl: "https://www.youtube.com/api/timedtext?v=x&lang=en", languageCode: "en", name: { simpleText: "English" } },
+            ] } },
+          }),
+        };
+      }
+      return {
+        status: 200,
+        contentType: "application/json",
+        text: JSON.stringify({ events: [
+          { tStartMs: 0, dDurationMs: 2000, segs: [{ utf8: "Hello there friend" }] },
+        ] }),
+      };
+    },
+  });
+  const sender = { tab: { id: 11, url: `https://www.youtube.com/watch?v=${YT_VIDEO_ID}` } };
+
+  const result = await ctx.send({
+    action: "runRewriteTask",
+    taskId: "translate-yt-1",
+    kind: "translate",
+    platform: "youtube",
+    bvid: YT_VIDEO_ID,
+    videoId: YT_VIDEO_ID,
+  }, sender);
+
+  // 不管模型返回什么，关键是没有被当成非法 BV 号挡在门外，
+  // 而且字幕确实是借页面身份取回来的。
+  assert.notEqual(result?.message, "改写任务参数无效。");
+  assert.ok(urls.some((url) => url.startsWith("https://www.youtube.com/")));
+  assert.ok(
+    ctx.tabMessages.some(({ message }) => message.action === "youtubeFetch"),
+    "YouTube 侧的字幕请求必须走内容脚本通道",
+  );
+});

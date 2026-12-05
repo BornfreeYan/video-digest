@@ -426,7 +426,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.action === "runRewriteTask") {
-    if (!["polish", "translate"].includes(message.kind) || !BILI_API.parseBvid(message.bvid)) {
+    // 参数校验按站点走：YouTube 认 11 位 id，B 站认 BV 号。
+    const youtube = message.platform === "youtube";
+    const validRef = youtube
+      ? Boolean(BILI_SITE_YOUTUBE.parse(`https://www.youtube.com/watch?v=${message.videoId || message.bvid}`))
+      : Boolean(BILI_API.parseBvid(message.bvid));
+    if (!["polish", "translate"].includes(message.kind) || !validRef) {
       sendResponse({ success: false, message: "改写任务参数无效。" });
       return false;
     }
@@ -438,13 +443,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     // 整个队列属于后台事件；面板消息端口消失不会停止后续批次或收尾。
     runManagedAiOperation(message.taskId,
-      (signal) => runRewriteQueue(message, signal), { autoFinish: true })
+      (signal) => runRewriteQueue(message, signal, {
+        // YouTube 的字幕（和可能的补取）要借页面身份发。
+        fetch: youtube ? createPageFetch(sender.tab?.id) : undefined,
+      }), { autoFinish: true })
       .then(sendResponse);
     return true;
   }
 
   if (message?.action === "getRewriteState") {
-    BILI_CACHE.load(message.bvid, { page: message.page || 1 }).then((cached) => {
+    // 与 runRewriteTask 同一套缓存键规则：YouTube 带 yt_ 前缀。
+    const cacheId = message.platform === "youtube" ? `yt_${message.bvid}` : message.bvid;
+    BILI_CACHE.load(cacheId, {
+      page: message.platform === "youtube" ? 1 : (message.page || 1),
+    }).then((cached) => {
       sendResponse({ success: true,
         tasks: aiTasks.list().filter((task) =>
           ["polish", "translate"].some((kind) => task.key === aiTaskKey({ ...message, kind }))),
@@ -1077,19 +1089,46 @@ const REWRITE_TASKS = Object.freeze({
 async function handleSegmentRewrite(
   kind,
   bvidInput,
-  { page = 1, segmentIds = [], signal } = {},
+  { page = 1, segmentIds = [], signal, platform = "bilibili", videoId = "", fetch: fetchImpl } = {},
 ) {
   const task = REWRITE_TASKS[kind];
-  const bvid = BILI_API.parseBvid(bvidInput);
-  if (!bvid) {
-    return { success: false, error: "INVALID_BVID", message: "没有识别到 BV 号。" };
-  }
-  const pageNumber = Number(page) > 0 ? Math.floor(Number(page)) : 1;
 
-  const cached = await BILI_CACHE.load(bvid, { page: pageNumber });
+  // 两个站点共用这一条流水线：差异只在「缓存键怎么算、字幕从哪儿取」。
+  let cacheId;
+  let pageNumber;
+  let scope;
+  let resolvedVideoId = "";
+  if (platform === "youtube") {
+    const parsed = BILI_SITE_YOUTUBE.parse(
+      `https://www.youtube.com/watch?v=${videoId || bvidInput}`,
+    );
+    if (!parsed) {
+      return {
+        success: false,
+        error: "INVALID_VIDEO_ID",
+        message: "没有识别到 YouTube 视频 id。",
+      };
+    }
+    resolvedVideoId = parsed.videoId;
+    cacheId = `yt_${parsed.videoId}`;
+    pageNumber = 1;
+    scope = { platform: "youtube", videoId: parsed.videoId, page: 1 };
+  } else {
+    const bvid = BILI_API.parseBvid(bvidInput);
+    if (!bvid) {
+      return { success: false, error: "INVALID_BVID", message: "没有识别到 BV 号。" };
+    }
+    cacheId = bvid;
+    pageNumber = Number(page) > 0 ? Math.floor(Number(page)) : 1;
+    scope = { platform: "bilibili", videoId: bvid, page: pageNumber };
+  }
+
+  const cached = await BILI_CACHE.load(cacheId, { page: pageNumber });
   const transcript = cached?.segments?.length
     ? { ...cached, success: true }
-    : await ensureTranscript(bvid, pageNumber);
+    : platform === "youtube"
+      ? await handleFetchYoutubeTranscript(resolvedVideoId, { fetch: fetchImpl })
+      : await ensureTranscript(cacheId, pageNumber);
   if (!transcript.success) return transcript;
 
   const requested = new Set((segmentIds || []).map(String));
@@ -1136,7 +1175,7 @@ async function handleSegmentRewrite(
       // 顺句和翻译共用这条管线，推理强度按各自的提示词文件查。
       capability: task.promptFile,
       // 顺句/翻译是按视频跑的长任务，同一条会话能让网关复用提示词前缀。
-      sessionScope: { platform: "bilibili", videoId: bvid, page: pageNumber },
+      sessionScope: scope,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
@@ -1152,7 +1191,7 @@ async function handleSegmentRewrite(
     // 这些批次是并发跑的，读—改—写要走串行队列，否则会互相覆盖。
     // current 必须赢过任务开始时的快照，否则批次期间别处写入的
     // polished/translated/analysis 会被旧快照回滚（见 analysis-service 同款注释）。
-    const saved = await updateCache(bvid, pageNumber, (current) => ({
+    const saved = await updateCache(cacheId, pageNumber, (current) => ({
       ...persistable(transcript),
       ...current,
       [task.cacheKey]: { ...(current[task.cacheKey] || {}), ...accepted },
@@ -1231,13 +1270,17 @@ async function handleCheckVideoAvailable(bvidInput) {
 }
 
 // 不能由 iframe 驱动批次：网页卸载会让下一批和 finally 一起消失。
-async function runRewriteQueue(message, signal) {
-  const { kind, bvid, taskId } = message;
-  const page = message.page || 1;
+async function runRewriteQueue(message, signal, options = {}) {
+  const { kind, bvid, taskId, platform = "bilibili" } = message;
+  const page = platform === "youtube" ? 1 : (message.page || 1);
+  // 缓存键：YouTube 带 yt_ 前缀，B 站就是 BV 号。
+  const cacheId = platform === "youtube" ? `yt_${bvid}` : bvid;
   const spec = REWRITE_TASKS[kind];
-  const transcript = await ensureTranscript(bvid, page);
+  const transcript = platform === "youtube"
+    ? await handleFetchYoutubeTranscript(bvid, { fetch: options.fetch })
+    : await ensureTranscript(bvid, page);
   if (!transcript.success) return transcript;
-  const cached = await BILI_CACHE.load(bvid, { page });
+  const cached = await BILI_CACHE.load(cacheId, { page });
   const byId = new Map(transcript.segments.map((segment) => [segment.id, segment]));
   const ordered = [...new Set(message.segmentIds || transcript.segments.map((s) => s.id))]
     .map((id) => byId.get(id)).filter((s) => s && !cached?.[spec.cacheKey]?.[s.id]);
@@ -1248,10 +1291,15 @@ async function runRewriteQueue(message, signal) {
   const execute = async (batch) => {
     throwIfTaskCanceled(signal);
     const result = await handleSegmentRewrite(kind, bvid, {
-      page, signal, segmentIds: batch.map((s) => s.id),
+      page,
+      signal,
+      segmentIds: batch.map((s) => s.id),
+      platform,
+      videoId: bvid,
+      fetch: options.fetch,
     });
     if (!result.success) throw new Error(result.message || "改写失败");
-    chrome.runtime.sendMessage({ action: "rewriteBatch", bvid, page, taskId, kind,
+    chrome.runtime.sendMessage({ action: "rewriteBatch", bvid, page, taskId, kind, platform,
       values: result[spec.cacheKey] }).catch(() => {});
     if (batch.some((s) => !result[spec.cacheKey]?.[s.id])) throw new Error("部分分段未返回有效结果");
     return result;
@@ -1269,7 +1317,7 @@ async function runRewriteQueue(message, signal) {
   }
   throwIfTaskCanceled(signal);
   const failures = results.filter((r) => r.status === "rejected");
-  const saved = await BILI_CACHE.load(bvid, { page });
+  const saved = await BILI_CACHE.load(cacheId, { page });
   return { success: !failures.length, [spec.cacheKey]: saved?.[spec.cacheKey] || {},
     message: failures.length ? `${failures.length} 批失败，可再次启动补齐。` : "已完成" };
 }

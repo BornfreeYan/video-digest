@@ -921,20 +921,23 @@ function updateTranscriptControls(running) {
   running ||= state.aiTasks.rewrite?.kind;
   const busy = Boolean(running);
 
-  // 顺句要按 BV 号写缓存，YouTube 上没有；双语则来自 YouTube 另一条机翻轨，
-  // 两个站都能有——所以这两件事的开关条件不同。
+  // 顺句要按 BV 号写缓存，YouTube 上没有；翻译（AI 兜底）两个站都能用。
   const polishSupported = state.platform === "bilibili";
   const hasTranslation = Object.keys(state.translated || {}).length > 0;
+  const translateSupported = polishSupported || state.platform === "youtube";
 
   const button = el("polishBtn");
   button.hidden = !polishSupported || !state.isChinese;
   button.disabled = busy;
   button.textContent =
     running === "polish" ? "顺句中" : state.polishMode ? "恢复原文" : "顺句";
-  el("transcriptProcessMenu").hidden = !polishSupported || !state.data;
 
+  // 菜单里装着「原文 / 译文 / 双语」三档，所以有三档可切时它必须能打开：
+  // 之前把它整块按站点收起，结果 YouTube 上有多语言轨却找不到切换入口。
   const modes = el("transcriptMode");
-  modes.hidden = !state.data || (!polishSupported && !hasTranslation);
+  const modesAvailable = translateSupported && (hasTranslation || Boolean(state.data));
+  modes.hidden = !modesAvailable;
+  el("transcriptProcessMenu").hidden = !state.data || (!polishSupported && !modesAvailable);
   for (const node of modes.querySelectorAll(".segmented-btn")) {
     const active = node.dataset.mode === state.transcriptMode;
     node.classList.toggle("active", active);
@@ -1050,7 +1053,7 @@ async function syncRewriteState() {
   const bvid = state.bvid, page = state.page;
   if (!bvid || !state.data) return;
   try {
-    const result = await sendToBackground({ action: "getRewriteState", bvid, page }, { idempotent: true });
+    const result = await sendToBackground({ action: "getRewriteState", bvid, page, platform: state.platform }, { idempotent: true });
     if (version !== rewriteSyncVersion || bvid !== state.bvid || page !== state.page || !result?.success) return;
     Object.assign(state.polished, result.polished || {});
     Object.assign(state.translated, result.translated || {});
@@ -1085,6 +1088,7 @@ async function runRewrite(kind, run) {
   showProgress("rewrite", 0, 0, "正在准备…");
   try {
     const result = await sendToBackground({ action: "runRewriteTask", taskId, kind, bvid, page,
+      platform: state.platform, videoId: bvid,
       segmentIds: orderFromPlayback(todo).map((s) => s.id) });
     if (bvid !== state.bvid || page !== state.page || run !== state.polishRun) return;
     if (result?.attached) applyRewriteTask(result.task);
@@ -2707,7 +2711,8 @@ function setupEventListeners() {
   });
 
   chrome.runtime.onMessage.addListener((message) => {
-    if (message?.action === "rewriteBatch" && message.bvid === state.bvid && message.page === state.page) {
+    if (message?.action === "rewriteBatch" && message.bvid === state.bvid && message.page === state.page
+      && (message.platform || "bilibili") === state.platform) {
       const spec = REWRITE_KINDS[message.kind];
       if (spec) {
         Object.assign(state[spec.field], message.values || {});
