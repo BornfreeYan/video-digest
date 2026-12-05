@@ -2136,22 +2136,23 @@ test("选中的字幕按选区起点分段的时间戳落库，正文原样保�
   assert.equal(request.bvid, "BV1xx411c7mD");
 });
 
-test("YouTube 上暂不落库，只提示下一轮接入", async () => {
+test("YouTube 上同样能选中字幕存笔记，请求带上平台与视频 id", async () => {
   const ctx = createContext({ transcript: transcriptResult() });
   ctx.state.platform = "youtube";
   ctx.state.bvid = "dQw4w9WgXcQ";
   await ctx.loadTranscript();
   ctx.sent.length = 0;
 
-  ctx.setPendingSelection("anything", {
+  const first = ctx.state.data.segments[0];
+  ctx.setPendingSelection("a selected line", {
     startContainer: { closest: () => ({ dataset: { index: "0" } }) },
   });
   await ctx.saveSelectionAsNote();
 
-  assert.equal(
-    ctx.sent.some((message) => message.action === "saveNote"),
-    false,
-    "YouTube 侧不该发保存请求",
-  );
-  assert.match(ctx.el("toast").textContent, /下一轮接入/);
+  const request = ctx.sent.find((message) => message.action === "saveNote");
+  assert.ok(request, "YouTube 侧也要能存笔记");
+  assert.equal(request.platform, "youtube");
+  assert.equal(request.videoId, "dQw4w9WgXcQ");
+  assert.equal(request.text, "a selected line");
+  assert.equal(request.timestamp, Math.floor(first.start));
 });

@@ -406,3 +406,85 @@ test("概览金句仍标 ai 来源，与选中内容区分开", async () => {
   });
   assert.equal(saved.note.contentSource, "ai");
 });
+
+// ============================================================
+// 跨站：YouTube 笔记
+// ============================================================
+
+function makeYoutubeHarness() {
+  const idb = createMemoryIndexedDb();
+  const notesRepo = NOTE_DB.createNotesRepository({
+    driver: NOTE_DB.createIndexedDbDriver({ indexedDB: idb }),
+  });
+  const learningRepo = LEARNING_STORE.createLearningRepository({
+    driver: IDB.createObjectStoreDriver({ storeName: "learning", indexedDB: idb }),
+  });
+  return NOTES_SERVICE.createNotesService({
+    repositories: { notes: () => notesRepo, learning: () => learningRepo },
+    dataReady: async () => {},
+    ensureTranscript: async () => {
+      throw new Error("YouTube 不该走 B 站的字幕管线");
+    },
+    ensureYoutubeTranscript: async () => ({
+      success: true,
+      platform: "youtube",
+      transcript: [{ start: 0, text: "Hello there" }, { start: 10, text: "Second line" }],
+      videoInfo: { title: "YouTube 标题", owner: "频道" },
+    }),
+    loadPromptSection: async () => "提示词",
+    requestAiCompletion: async () => ({ text: JSON.stringify({ quote: "" }) }),
+    settingsValid: async () => false,
+    broadcast: () => {},
+  });
+}
+
+test("YouTube 视频也能存笔记：跨站键、时间戳链接、平台字段都正确", async () => {
+  const service = makeYoutubeHarness();
+  const result = await service.saveNote({
+    bvid: "dQw4w9WgXcQ",
+    platform: "youtube",
+    timestamp: 10,
+    text: "Second line",
+    origin: "selection",
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.note.platform, "youtube");
+  assert.equal(result.note.bvid, "dQw4w9WgXcQ");
+  assert.equal(result.note.learningId, "youtube:dQw4w9WgXcQ:p1");
+  assert.match(result.note.timestampedUrl, /youtube\.com\/watch\?v=dQw4w9WgXcQ&t=10s/);
+  assert.equal(result.note.contentSource, "raw");
+});
+
+test("笔记按站点取：YouTube 的 id 不会混进 B 站的「本视频」", async () => {
+  const service = makeYoutubeHarness();
+  await service.saveNote({
+    bvid: "dQw4w9WgXcQ",
+    platform: "youtube",
+    timestamp: 10,
+    text: "YouTube 笔记",
+    origin: "selection",
+  });
+
+  const youtube = await service.getNotes("dQw4w9WgXcQ", 1, "youtube");
+  assert.equal(youtube.notes.length, 1);
+
+  // 按 B 站去查别的视频：拿不到这条，说明平台确实参与了筛选；
+  // 传非法 BV 号走的是「全部」语义，不能用来验证过滤。
+  const bilibili = await service.getNotes("BV1xx411c7mD", 1, "bilibili");
+  assert.equal(bilibili.notes.length, 0);
+  const all = await service.getNotes(null, null, "youtube");
+  assert.equal(all.notes.length, 1, "「全部」仍应列出它");
+});
+
+test("非法 YouTube id 被拒，不会写成一条没有出处的笔记", async () => {
+  const service = makeYoutubeHarness();
+  const result = await service.saveNote({
+    bvid: "太短",
+    platform: "youtube",
+    timestamp: 1,
+    text: "x",
+  });
+  assert.equal(result.success, false);
+  assert.equal(result.error, "INVALID_VIDEO_ID");
+});

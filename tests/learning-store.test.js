@@ -24,6 +24,8 @@ test("旧版裸数组笔记会原地迁移，并补齐可持续迭代的字段",
   assert.equal(storage.data[STORE.META_KEY].schemaVersion, STORE.SCHEMA_VERSION);
   assert.deepEqual(storage.data[STORE.NOTES_KEY][0], {
     id: "note_1",
+    // 老笔记没有 platform：迁移时补成 bilibili，跨站键才不会把它算到别处。
+    platform: "bilibili",
     bvid: "BV1xx411c7mD",
     timestampSeconds: 65,
     text: "旧笔记",

@@ -161,18 +161,14 @@ function quoteNoteKey(quote) {
 
 // 从笔记存储里重读当前视频已有的笔记时刻。
 async function refreshVideoNoteSeconds() {
+  // 笔记的键已经跨站（platform + 视频 id），YouTube 侧同样可以查。
   if (!state.bvid) {
-    videoNoteSeconds = new Set();
-    return;
-  }
-  // YouTube 侧这一期没有笔记库，不必也不该拿视频 id 去问 B 站的笔记接口。
-  if (state.platform !== "bilibili") {
     videoNoteSeconds = new Set();
     return;
   }
   try {
     const result = await sendToBackground(
-      { action: "getNotes", bvid: state.bvid, page: state.page },
+      { action: "getNotes", bvid: state.bvid, page: state.page, platform: state.platform },
       { idempotent: true },
     );
     videoNoteSeconds = new Set(
@@ -254,9 +250,8 @@ function describeTranscriptError(errorResult) {
 }
 
 function switchTab(tab) {
-  // YouTube 侧还没有笔记 / 问答：它们按 BV 号建键，hidden 掉的标签也要在
-  // 程序化调用这条路上挡住。
-  if (state.platform === "youtube" && (tab === "notes" || tab === "qa")) return;
+  // 问答还没跨站；hidden 掉的标签也要在程序化调用这条路上挡住。
+  if (state.platform === "youtube" && tab === "qa") return;
   state.tab = tab;
   for (const button of document.querySelectorAll(".tab")) {
     const active = button.dataset.tab === tab;
@@ -327,8 +322,8 @@ function isBilibiliPage(value) {
 // 时间戳链接。YouTube 这一期只做只读阅读，所以这些入口先按站点收起，
 // 而不是让用户点进去收一个「没有识别到 BV 号」。
 function updateTabAvailability(platform) {
-  // YouTube 侧接上了概览；笔记与问答要按 BV 号建键，等迁移完再放开。
-  const blocked = platform === "youtube" ? ["notes", "qa"] : [];
+  // 笔记已经跨站打通；问答还按 (bvid, page) 索引，等下一轮再做。
+  const blocked = platform === "youtube" ? ["qa"] : [];
   for (const button of document.querySelectorAll(".tab")) {
     button.hidden = blocked.includes(button.dataset.tab);
   }
@@ -1344,6 +1339,9 @@ function renderQuoteCard(quote, { nested = false } = {}) {
         page: state.page,
         timestamp: quote.timestampSeconds,
         text: quote.quote,
+        origin: "overview",
+        platform: state.platform,
+        videoId: state.bvid,
       });
     } catch (error) {
       // 后台不可达（SW 重启窗口）：按钮要能恢复，不能永远卡在「保存中…」。
@@ -1362,9 +1360,8 @@ function renderQuoteCard(quote, { nested = false } = {}) {
       }
     }, 1500);
   });
-  // 笔记库现在只按 BV 号建键。YouTube 侧先不给这个按钮，
-  // 免得用户点进去收一个「没有识别到 BV 号」。
-  if (state.platform === "bilibili") actions.appendChild(saveBtn);
+  // 笔记已跨站：两个站点都能把金句存成笔记。
+  actions.appendChild(saveBtn);
 
   card.append(head, text, actions);
   return card;
@@ -1451,6 +1448,7 @@ async function loadNotes() {
       action: "getNotes",
       bvid: requestedBvid,
       page: requestedPage,
+      platform: state.platform,
     },
     { idempotent: true },
   );
@@ -2255,6 +2253,14 @@ async function playNote(note, notice) {
     return;
   }
 
+  // 跨站笔记：B 站那套「视频还在不在」的探测对 YouTube 没有对应接口，
+  // 直接开原链接（时间戳已经在 URL 里），比先报一句查不到更有用。
+  if ((note.platform || "bilibili") === "youtube") {
+    setNoteNotice(notice, "");
+    chrome.tabs.create({ url: note.timestampedUrl });
+    return;
+  }
+
   setNoteNotice(notice, "正在确认视频是否还在…", "muted");
   let result = null;
   try {
@@ -2409,12 +2415,6 @@ async function saveSelectionAsNote() {
   const text = String(pendingSelection || "").trim();
   if (!text) return;
 
-  // 笔记的键还按 BV 号建，YouTube 侧等跨站键迁移完再放开。
-  if (state.platform !== "bilibili") {
-    showToast("YouTube 的笔记会在下一轮接入。");
-    return;
-  }
-
   const startNode = pendingRange?.startContainer;
   const element = startNode?.closest ? startNode : startNode?.parentElement;
   const row = element?.closest?.(".segment");
@@ -2432,6 +2432,8 @@ async function saveSelectionAsNote() {
       timestamp: seconds,
       text,
       origin: "selection",
+      platform: state.platform,
+      videoId: state.bvid,
     });
     if (!result?.success) {
       showToast(result?.message || "保存失败，请重试。");

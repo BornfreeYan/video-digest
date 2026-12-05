@@ -22,9 +22,9 @@ importScripts(
   "lib/cache.js",
   "lib/note-db.js",
   "lib/ai-transport.js",
-  "lib/notes-service.js",
-  // transcript-service 依赖它取 YouTube 字幕，必须排在前面。
+  // 笔记服务要用它拼 YouTube 的跨站键与时间戳链接，必须排在前面。
   "lib/sites/youtube.js",
+  "lib/notes-service.js",
   "lib/transcript-service.js",
   "lib/analysis-service.js",
   "lib/qa-retrieval.js",
@@ -143,6 +143,9 @@ const notesService = BILI_NOTES_SERVICE.createNotesService({
   repositories: { notes: notesRepository, learning: learningRepository },
   dataReady: learningDataReady,
   ensureTranscript,
+  // 笔记里存 YouTube 视频时要取字幕：与概览、翻译共用同一条页面身份通道。
+  ensureYoutubeTranscript: (videoId, options = {}) =>
+    handleFetchYoutubeTranscript(videoId, options),
   loadPromptSection,
   requestAiCompletion,
   settingsValid: async () => BILI_SETTINGS.validate(await getSettings()).ok,
@@ -656,7 +659,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.action === "saveNote") {
     notesService
-      .saveNote(message)
+      // YouTube 的笔记要先取字幕，那条通道按标签页给，只能在这里补。
+      .saveNote({ ...message, fetch: createPageFetch(sender.tab?.id) })
       .then(sendResponse)
       .catch((error) => sendResponse(notesService.noteWriteErrorResponse(error)));
     return true;
@@ -664,7 +668,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.action === "getNotes") {
     notesService
-      .getNotes(message.bvid, message.page)
+      .getNotes(message.bvid, message.page, message.platform)
       .then(sendResponse)
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;
