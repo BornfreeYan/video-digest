@@ -129,6 +129,9 @@ const qaService = BILI_QA_SERVICE.createQaService({
   cache: BILI_CACHE,
   dataReady: learningDataReady,
   ensureTranscript,
+  // YouTube 的字幕同样要借页面身份取；调用方按次传 fetch。
+  ensureYoutubeTranscript: (videoId, options = {}) =>
+    handleFetchYoutubeTranscript(videoId, options),
   learningRepository,
   getSettings,
   repository: qaRepository,
@@ -721,6 +724,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           bvid: message.bvid,
           page: message.page,
           question: message.question,
+          platform: message.platform,
+          fetch: createPageFetch(sender.tab?.id) || undefined,
           signal,
           taskId: message.taskId,
         }),
@@ -733,7 +738,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.action === "getQaHistory") {
     qaService
-      .getQaHistory(message.bvid, message.page)
+      .getQaHistory(message.bvid, message.page, message.platform)
       .then(sendResponse)
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;

@@ -250,8 +250,7 @@ function describeTranscriptError(errorResult) {
 }
 
 function switchTab(tab) {
-  // 问答还没跨站；hidden 掉的标签也要在程序化调用这条路上挡住。
-  if (state.platform === "youtube" && tab === "qa") return;
+  // 三个标签页两个站点都支持了，这里不再按站点拦截。
   state.tab = tab;
   for (const button of document.querySelectorAll(".tab")) {
     const active = button.dataset.tab === tab;
@@ -323,7 +322,7 @@ function isBilibiliPage(value) {
 // 而不是让用户点进去收一个「没有识别到 BV 号」。
 function updateTabAvailability(platform) {
   // 笔记已经跨站打通；问答还按 (bvid, page) 索引，等下一轮再做。
-  const blocked = platform === "youtube" ? ["qa"] : [];
+  const blocked = []; // 两个站点的三个标签页都支持了；保留这张名单给将来按站点收窄。
   for (const button of document.querySelectorAll(".tab")) {
     button.hidden = blocked.includes(button.dataset.tab);
   }
@@ -1632,6 +1631,7 @@ async function loadQaHistory() {
     action: "getQaHistory",
     bvid: requestedBvid,
     page: requestedPage,
+    platform: state.platform,
   });
   // 迟到的响应：期间已切走就丢弃，不覆盖当前视频的列表。
   if (state.bvid !== requestedBvid || state.page !== requestedPage) return;
@@ -1721,6 +1721,7 @@ async function submitQuestion() {
       bvid: state.bvid,
       page: state.page,
       question,
+      platform: state.platform,
     });
 
     if (!result?.success) {
