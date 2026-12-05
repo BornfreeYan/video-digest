@@ -443,6 +443,7 @@ flowchart LR
 3. **解析出 0 段必须报错**，错误码 `EMPTY_TRANSCRIPT`，不许静默降级为空数组。
 4. **空占位不等于无字幕**：B 站存在"简体轨存在但正文为空"的情况，要按同语种换文件、再换语种（基线已有 `tracksToTry` 逻辑）。
 5. **拦截页不是网络错误**：Google 的 `Sorry... automated queries` 是 HTML，既不是 XML 也不是 JSON，要单独判 `RATE_LIMITED`，且**不自动重试**（重试会让 IP 更脏）。
+6. **请求必须借页面身份发出**：从 service worker 直接 POST `youtubei/v1/player` 会拿到拦截页，而同一时刻、同一出口 IP 上，以页面身份发的请求完全正常（对照实验：Obsidian Web Clipper 正常取到字幕）。差别在请求的「身份」——扩展来源带 `Origin: chrome-extension://…`，YouTube 把它当非正常客户端。因此 YouTube 侧的网络请求经内容脚本代发，并带上 `X-YouTube-Client-Name` / `X-YouTube-Client-Version`；被拦时再用不带 cookie 的身份重试一次。
 
 ### 8.4 错误分类（用户可见）
 

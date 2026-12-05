@@ -504,6 +504,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       ? handleFetchYoutubeTranscript(message.videoId || message.bvid, {
         forceRefresh: message.forceRefresh,
         lang: message.lang,
+        // 页面身份取自 sender（侧边栏 iframe 与面板都宿主在这个标签页里），
+        // 不接受消息里传来的 tabId——那等于让任意页面替别的标签页发请求。
+        fetch:
+          createPageFetch(sender.tab?.id) ||
+          ((...args) => globalThis.fetch(...args)),
       })
       : handleFetchTranscript(message.bvid, {
         page: message.page,
@@ -926,6 +931,45 @@ async function loadPromptSection(fileName, heading, variables = {}) {
 async function getBuiltinSystemPromptText(fileName) {
   const markdown = await loadBuiltinPromptMarkdown(fileName);
   return BILI_AI.builtinSystemPrompt(markdown);
+}
+
+/**
+ * YouTube 的字幕请求必须借页面自己的身份发。
+ *
+ * 实测（2026-12-05）：从 service worker POST youtubei/v1/player 会被回一个
+ * 「Sorry... automated queries」的 HTML；同一时刻、同一个出口 IP，页面身份的
+ * 请求完全正常。差别是扩展来源的请求带 `Origin: chrome-extension://…`。
+ * 所以这里把 fetch 代理给该标签页的内容脚本，形状与页面自身请求一致。
+ *
+ * 拿不到标签页（刚刷新、内容脚本未就位）时退回直接请求：它会失败，但失败
+ * 信息是真实的，比假装「没有字幕」要好。
+ */
+function createPageFetch(tabId) {
+  if (!tabId) return null;
+  return async (url, init = {}) => {
+    const reply = await chrome.tabs.sendMessage(tabId, {
+      action: "youtubeFetch",
+      url: String(url),
+      method: init.method || "GET",
+      body: init.body ?? null,
+      headers: init.headers || {},
+    });
+    if (!reply || typeof reply.status !== "number") {
+      throw new Error(reply?.message || "页面内请求没有返回结果。");
+    }
+    // 拼一个 fetch Response 的最小形状：适配器只用到 ok / status /
+    // headers.get("content-type") / json()，不搬整个 Response。
+    return {
+      ok: reply.status >= 200 && reply.status < 300,
+      status: reply.status,
+      headers: {
+        get: (name) =>
+          String(name).toLowerCase() === "content-type" ? reply.contentType || "" : null,
+      },
+      json: async () => JSON.parse(reply.text),
+      text: async () => reply.text,
+    };
+  };
 }
 
 /**

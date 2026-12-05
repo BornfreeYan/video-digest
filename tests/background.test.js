@@ -31,6 +31,8 @@ function createBackground({
   cached = null,
   storage: suppliedStorage,
   aiReply = null,
+  // YouTube 的字幕请求会被代理给标签页的内容脚本；这里模拟那条通道的回复。
+  tabFetchReply = null,
 } = {}) {
   const storage = suppliedStorage || memoryStorage(initial);
   if (aiReply !== null) {
@@ -103,6 +105,10 @@ function createBackground({
         query: (queryInfo, callback) => callback(tabsToReturn),
         sendMessage: async (tabId, message) => {
           tabMessages.push({ tabId, message });
+          if (message?.action === "youtubeFetch" && tabFetchReply) {
+            return tabFetchReply(message);
+          }
+          return undefined;
         },
       },
       action: { onClicked: event("actionClicked") },
@@ -1287,4 +1293,76 @@ test("拒绝外站布局写入、过滤非法布局且不接受客户端伪造�
  assert.equal((await ctx.send({action:"setPagePanelLayout",layout:{width:NaN,height:-1,pinned:"true"}},sender)).success,false);
  const result=await ctx.send({action:"setPagePanelLayout",layout:{x:120,pinned:true,version:999999,unknown:3}},sender);
  assert.equal(result.layout.version,1);assert.equal(result.layout.unknown,undefined);
+});
+
+// ============================================================
+// YouTube 字幕：请求借页面身份发出
+// ============================================================
+
+const YT_VIDEO_ID = "dQw4w9WgXcQ";
+const ytPlayer = () => ({
+  playabilityStatus: { status: "OK" },
+  videoDetails: { title: "测试视频", author: "作者", channelId: "UC1", lengthSeconds: "60" },
+  captions: { playerCaptionsTracklistRenderer: { captionTracks: [
+    { baseUrl: "https://www.youtube.com/api/timedtext?v=x&lang=en", languageCode: "en", name: { simpleText: "English" } },
+  ] } },
+});
+const ytJson3 = () => ({
+  events: [
+    { tStartMs: 0, dDurationMs: 2000, segs: [{ utf8: "第一句" }] },
+    { tStartMs: 2000, dDurationMs: 2000, segs: [{ utf8: "第二句" }] },
+  ],
+});
+
+test("YouTube 字幕请求走标签页的内容脚本，不在后台直接发", async () => {
+  const urls = [];
+  const ctx = createBackground({
+    tabFetchReply: (message) => {
+      urls.push(message.url);
+      return {
+        status: 200,
+        contentType: "application/json",
+        text: JSON.stringify(message.url.includes("/youtubei/") ? ytPlayer() : ytJson3()),
+      };
+    },
+  });
+  const sender = { tab: { id: 9, url: `https://www.youtube.com/watch?v=${YT_VIDEO_ID}` } };
+
+  const result = await ctx.send(
+    { action: "fetchTranscript", platform: "youtube", videoId: YT_VIDEO_ID },
+    sender,
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.platform, "youtube");
+  assert.ok(result.segments.length >= 1);
+  // 两次请求都是借页面发的，且只打 youtube.com。
+  assert.equal(urls.length, 2);
+  assert.ok(urls.every((url) => url.startsWith("https://www.youtube.com/")));
+  const proxies = ctx.tabMessages.filter(({ message }) => message.action === "youtubeFetch");
+  assert.equal(proxies.length, 2);
+  assert.ok(proxies.every(({ tabId }) => tabId === 9));
+});
+
+test("没有标签页上下文时退回直接请求，并把真实错误交出去", async () => {
+  const ctx = createBackground();
+  const result = await ctx.send(
+    { action: "fetchTranscript", platform: "youtube", videoId: YT_VIDEO_ID },
+    {},
+  );
+  // 测试环境的 fetch 一律拒绝访问网络，所以这里必然是失败——
+  // 要确认的是「失败」本身，而不是假装成了无字幕。
+  assert.equal(result.success, false);
+  assert.notEqual(result.error, "NO_SUBTITLE");
+});
+
+test("缺省的 platform 仍然按 B 站处理，老消息不受影响", async () => {
+  const ctx = createBackground();
+  const result = await ctx.send({ action: "fetchTranscript", bvid: BVID }, {});
+  // 没有字幕桩时 B 站管线会失败，但不该走到 YouTube 那条路上。
+  assert.equal(
+    ctx.tabMessages.some(({ message }) => message.action === "youtubeFetch"),
+    false,
+  );
+  assert.ok("success" in result);
 });

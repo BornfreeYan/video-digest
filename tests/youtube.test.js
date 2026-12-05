@@ -332,3 +332,43 @@ test("限流错误码原样透给界面，不被包成通用失败", async () =>
   assert.equal(result.success, false);
   assert.equal(result.error, "RATE_LIMITED");
 });
+
+test("限流文案带状态码与 content-type，便于判断是限流还是被判定成脚本", async () => {
+  const { service } = makeService({
+    fetchImpl: async () => jsonResponse("<html>Sorry...</html>", { status: 429, contentType: "text/html; charset=utf-8" }),
+  });
+  const result = await service.fetchYoutubeTranscript(VIDEO_ID);
+  assert.match(result.message, /HTTP 429/);
+  assert.match(result.message, /text\/html/);
+});
+
+test("逐次传入的 fetch 会覆盖服务创建时的那个", async () => {
+  // 服务默认的 fetch 一被调用就炸：证明这次请求确实走的是逐次传入的通道
+  // （生产里那是「借页面身份发」的标签页通道）。
+  const { service } = makeService({
+    fetchImpl: async () => {
+      throw new Error("不该走默认 fetch");
+    },
+  });
+  const seen = [];
+  const result = await service.fetchYoutubeTranscript(VIDEO_ID, {
+    fetch: async (url) => {
+      seen.push(String(url));
+      return String(url).includes("/youtubei/") ? jsonResponse(playerResponse()) : jsonResponse(json3);
+    },
+  });
+  assert.equal(result.success, true);
+  assert.equal(seen.length, 2);
+});
+
+test("player 请求带上真实客户端的标识头", async () => {
+  const seenHeaders = [];
+  await YT.fetchTracks(VIDEO_ID, {
+    fetch: async (url, init) => {
+      seenHeaders.push(init.headers);
+      return jsonResponse(playerResponse());
+    },
+  });
+  assert.equal(seenHeaders[0]["X-YouTube-Client-Name"], "5");
+  assert.equal(seenHeaders[0]["X-YouTube-Client-Version"], "20.10.3");
+});
