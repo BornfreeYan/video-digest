@@ -1474,6 +1474,9 @@ kbd {
 .explain-tooltip {
   position: fixed;
   z-index: 20;
+  /* 「解释」与「加入笔记」并排：两个动作都作用于同一段选区。 */
+  display: flex;
+  gap: 6px;
   animation: popIn 140ms var(--ease);
 }
 
@@ -1495,6 +1498,19 @@ kbd {
 .explain-trigger:hover {
   background: var(--accent-strong);
   transform: scale(1.05);
+}
+
+/* 「加入笔记」是次要动作：不抢「解释」的主按钮位置，但仍然一眼可见。 */
+.explain-trigger.secondary {
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 6px 16px rgba(58, 52, 42, 0.16);
+}
+
+.explain-trigger.secondary:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
 }
 
 /* 位置由 JS 贴到选中文字旁边，这里只定宽和外观 */

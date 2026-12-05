@@ -293,9 +293,11 @@
     <span>回到当前句</span>
   </button>
 
-  <!-- 划词解释浮层 -->
+  <!-- 划词浮层：解释与存笔记都作用于同一段选区 -->
   <div id="explainTooltip" class="explain-tooltip" hidden>
     <button id="explainBtn" class="explain-trigger">解释</button>
+    <button id="addNoteBtn" class="explain-trigger secondary" type="button"
+            title="把选中的字幕存成一条带时间戳的笔记">加入笔记</button>
   </div>
   <div id="explainPopover" class="explain-popover" hidden>
     <div class="explain-popover-head">

@@ -213,7 +213,7 @@ function createContext({
   // 所以在末尾追加一行，从同一个词法作用域里把要测的绑定递出来。
   const source = fs.readFileSync(path.join(ROOT, "sidepanel.js"), "utf8");
   vm.runInContext(
-    `${source}\n;globalThis.__api = { state, togglePolish, syncRewriteState, loadTranscript, switchSubtitleLang, syncWithActiveTab, setupEventListeners, setHost: id => { pagePanelHostId = id; }, analyze, cancelAnalysis, cancelRewrite, segmentDisplayText, paintSegmentText, setTranscriptMode, selectionContext, onSelectionChange, applySearchFilter, updateFollowPill, jumpToActive, closeSearch, renderNoteCard, playNote, loadNotes, syncQuoteButtonsWithNotes, exportNotes, exportLearning, exportTranscript, renderNotes, applyNotesSearch, renderAnalysis, sendToBackground, submitQuestion, onQaButtonClick, switchTab, appendAnswerText };`,
+    `${source}\n;globalThis.__api = { state, togglePolish, syncRewriteState, loadTranscript, switchSubtitleLang, syncWithActiveTab, setupEventListeners, setHost: id => { pagePanelHostId = id; }, analyze, cancelAnalysis, cancelRewrite, segmentDisplayText, paintSegmentText, setTranscriptMode, selectionContext, onSelectionChange, applySearchFilter, updateFollowPill, jumpToActive, closeSearch, renderNoteCard, playNote, loadNotes, syncQuoteButtonsWithNotes, exportNotes, exportLearning, exportTranscript, renderNotes, applyNotesSearch, renderAnalysis, sendToBackground, submitQuestion, onQaButtonClick, switchTab, appendAnswerText, saveSelectionAsNote, setPendingSelection: (text, range) => { pendingSelection = text; pendingRange = range; } };`,
     context,
   );
 
@@ -2107,4 +2107,51 @@ test("页内面板只响应宿主 SPA 地址变化，忽略其他标签页",asyn
  updated(42,{url:"https://www.bilibili.com/video/BV1yy411c7mD"});
  await new Promise(r=>setImmediate(r));
  assert.equal(ctx.state.bvid,"BV1yy411c7mD");
+});
+
+// ============================================================
+// 选中字幕 → 加入笔记
+// ============================================================
+
+test("选中的字幕按选区起点分段的时间戳落库，正文原样保存", async () => {
+  const ctx = createContext({ transcript: transcriptResult() });
+  ctx.state.bvid = "BV1xx411c7mD";
+  ctx.state.page = 1;
+  await ctx.loadTranscript();
+  ctx.sent.length = 0;
+
+  const first = ctx.state.data.segments[0];
+  // 选区起点落在第 0 行上：时间戳应当取这一段的起点，而不是播放头。
+  ctx.setPendingSelection("这是一句被我选中的字幕", {
+    startContainer: { closest: () => ({ dataset: { index: "0" } }) },
+  });
+
+  await ctx.saveSelectionAsNote();
+
+  const request = ctx.sent.find((message) => message.action === "saveNote");
+  assert.ok(request, "应当发出 saveNote");
+  assert.equal(request.text, "这是一句被我选中的字幕");
+  assert.equal(request.origin, "selection");
+  assert.equal(request.timestamp, Math.floor(first.start));
+  assert.equal(request.bvid, "BV1xx411c7mD");
+});
+
+test("YouTube 上暂不落库，只提示下一轮接入", async () => {
+  const ctx = createContext({ transcript: transcriptResult() });
+  ctx.state.platform = "youtube";
+  ctx.state.bvid = "dQw4w9WgXcQ";
+  await ctx.loadTranscript();
+  ctx.sent.length = 0;
+
+  ctx.setPendingSelection("anything", {
+    startContainer: { closest: () => ({ dataset: { index: "0" } }) },
+  });
+  await ctx.saveSelectionAsNote();
+
+  assert.equal(
+    ctx.sent.some((message) => message.action === "saveNote"),
+    false,
+    "YouTube 侧不该发保存请求",
+  );
+  assert.match(ctx.el("toast").textContent, /下一轮接入/);
 });

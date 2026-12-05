@@ -2398,8 +2398,60 @@ function selectionContext(selected) {
     .join(" ");
 }
 
-async function explainSelection() {
-  const selected = pendingSelection;
+/**
+ * 把当前选区存成一条笔记。
+ *
+ * 时间戳取「选区起点所在的那个分段」的起始时刻：一个分段可能有二十秒，
+ * 用起点比用播放头更贴合用户指的那句话。正文直接用选区原文，不再过模型——
+ * 用户选中的就是他想要的，润色留成笔记页里的可选动作。
+ */
+async function saveSelectionAsNote() {
+  const text = String(pendingSelection || "").trim();
+  if (!text) return;
+
+  // 笔记的键还按 BV 号建，YouTube 侧等跨站键迁移完再放开。
+  if (state.platform !== "bilibili") {
+    showToast("YouTube 的笔记会在下一轮接入。");
+    return;
+  }
+
+  const startNode = pendingRange?.startContainer;
+  const element = startNode?.closest ? startNode : startNode?.parentElement;
+  const row = element?.closest?.(".segment");
+  const index = Number(row?.dataset?.index);
+  const segment = Number.isInteger(index) ? state.data?.segments?.[index] : null;
+  const seconds = Math.max(0, Math.floor(Number(segment?.start) || 0));
+
+  const button = el("addNoteBtn");
+  button.disabled = true;
+  try {
+    const result = await sendToBackground({
+      action: "saveNote",
+      bvid: state.bvid,
+      page: state.page,
+      timestamp: seconds,
+      text,
+      origin: "selection",
+    });
+    if (!result?.success) {
+      showToast(result?.message || "保存失败，请重试。");
+      return;
+    }
+    // 笔记数据变了：金句按钮的「已保存」和笔记页都要跟着刷新。
+    await refreshVideoNoteSeconds();
+    await syncQuoteButtonsWithNotes();
+    if (state.tab === "notes") loadNotes();
+    showToast(result.duplicate ? "这一句已经存过了" : "已加入笔记");
+    hideExplain();
+    window.getSelection()?.removeAllRanges();
+  } catch (error) {
+    showToast(error?.message || "保存失败，请重试。");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function explainSelection() {  const selected = pendingSelection;
   if (!selected) return;
 
   el("explainTooltip").hidden = true;
@@ -2664,6 +2716,7 @@ function setupEventListeners() {
     applyNotesSearch(event.target.value);
   });
   el("explainBtn").addEventListener("click", explainSelection);
+  el("addNoteBtn").addEventListener("click", saveSelectionAsNote);
   el("explainClose").addEventListener("click", hideExplain);
 
   // 按下鼠标就会清空选区，进而触发 selectionchange 把这个按钮藏掉，

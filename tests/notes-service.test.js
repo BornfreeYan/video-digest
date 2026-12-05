@@ -353,3 +353,56 @@ test("无法识别的备份原样拒绝", async () => {
   assert.equal(result.success, false);
   assert.equal(result.error, "INVALID_BACKUP");
 });
+
+test("选中内容入库：正文原样、来源标 raw，同秒不同句子各存一条", async () => {
+  const h = makeHarness();
+
+  const first = await h.service.saveNote({
+    bvid: BVID,
+    page: 1,
+    timestamp: 12,
+    text: "第一句选中的字幕",
+    origin: "selection",
+  });
+  assert.equal(first.success, true);
+  assert.equal(first.note.text, "第一句选中的字幕");
+  assert.equal(first.note.contentSource, "raw");
+  // 选中内容是原文，不该排队等润色。
+  assert.equal(first.note.pending, false);
+
+  // 同一个时间点、不同内容：这是两条不同的笔记。
+  const second = await h.service.saveNote({
+    bvid: BVID,
+    page: 1,
+    timestamp: 12,
+    text: "第二句选中的字幕",
+    origin: "selection",
+  });
+  assert.equal(second.success, true);
+  assert.equal(second.duplicate, undefined);
+
+  // 同时间点、同内容才算重复（连点两下、重复点金句）。
+  const again = await h.service.saveNote({
+    bvid: BVID,
+    page: 1,
+    timestamp: 12,
+    text: "第二句选中的字幕",
+    origin: "selection",
+  });
+  assert.equal(again.duplicate, true);
+
+  const listed = await h.service.getNotes(BVID, 1);
+  assert.equal(listed.notes.length, 2);
+});
+
+test("概览金句仍标 ai 来源，与选中内容区分开", async () => {
+  const h = makeHarness();
+  const saved = await h.service.saveNote({
+    bvid: BVID,
+    page: 1,
+    timestamp: 30,
+    text: "模型整理过的金句",
+    origin: "overview",
+  });
+  assert.equal(saved.note.contentSource, "ai");
+});
