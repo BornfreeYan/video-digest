@@ -436,7 +436,7 @@ flowchart LR
   M -->|"仍失败"| N["报错：NEED_LOGIN / NO_SUBTITLE"]
 ```
 
-必须遵守的五条：
+必须遵守的八条：
 
 1. **不要用页面里的 `baseUrl` 直接下载**：实测返回 200 空体。
 2. **优先 `&fmt=json3`**：实测 `200 / 8,325 B / 61 events`，UTF-8 干净；默认 XML 会给出 `&amp;#39;` 双重编码，多一层解密就多一个 bug 位。
@@ -444,6 +444,8 @@ flowchart LR
 4. **空占位不等于无字幕**：B 站存在"简体轨存在但正文为空"的情况，要按同语种换文件、再换语种（基线已有 `tracksToTry` 逻辑）。
 5. **拦截页不是网络错误**：Google 的 `Sorry... automated queries` 是 HTML，既不是 XML 也不是 JSON，要单独判 `RATE_LIMITED`，且**不自动重试**（重试会让 IP 更脏）。
 6. **请求必须借页面身份发出**：从 service worker 直接 POST `youtubei/v1/player` 会拿到拦截页，而同一时刻、同一出口 IP 上，以页面身份发的请求完全正常（对照实验：Obsidian Web Clipper 正常取到字幕）。差别在请求的「身份」——扩展来源带 `Origin: chrome-extension://…`，YouTube 把它当非正常客户端。因此 YouTube 侧的网络请求经内容脚本代发，并带上 `X-YouTube-Client-Name` / `X-YouTube-Client-Version`；被拦时再用不带 cookie 的身份重试一次。
+7. **语言范围必须在选轨之前生效**：默认只在中英里选（`subtitleLangScope` = `zh-en`），范围外的轨既不参与自动选中，也不进切换菜单。范围把候选清空时报 `NO_TRACK_IN_SCOPE` 并列出视频实际有哪些语言——**不能静默退回列表第一条**，那正是默认挑中阿拉伯文轨的成因。
+8. **偏好顺序在「全是自动轨」时也要生效**：人工轨优先只该影响同语言之间的取舍。两轮遍历（先人工、后全部）而不是「找人工轨，找不到就退回 list[0]」；YouTube 侧另把英文提到前面——那边的 ASR 轨只对原声生成，其余语言多是机翻。
 
 ### 8.4 错误分类（用户可见）
 
@@ -453,6 +455,7 @@ flowchart LR
 | `NEED_LOGIN` | B 站 `need_login_subtitle` | 请先登录 B 站再点重试 | 否 |
 | `TRANSCRIPT_FETCH_FAILED` | 网络 / 403 / 超时 | 给重试按钮，展示末次状态码 | 是，1 次 |
 | `EMPTY_TRANSCRIPT` | 下载成功但 0 段 | 提示可能改了格式，附响应前 200 字 | 否 |
+| `NO_TRACK_IN_SCOPE` | 有字幕，但都不在「字幕语言范围」里 | 列出视频实际有哪些语言，指向设置页 | 否 |
 | `RATE_LIMITED` | YouTube 拦截页 / 429 | 提示"请求太频繁"，建议等几分钟或换个出口 | **否** |
 | `GATEWAY_AUTH` | AI 端点 401/403/400 `MissingSessionID` | 指向设置页的自定义头与会话 id；`MissingSessionID` 单独一段文案 | 否 |
 | `QUOTA` | 429 / 额度不足 | 显示剩余额度提示（P1 接 `/v1/usage`） | 否 |
@@ -611,7 +614,10 @@ DSH 侧只需在打开链接时拼参数，不改任何存储结构。工作量�
 >   （缓存键 `yt_<id>`）、`content-youtube.js`（播放器状态与跳转）、页内面板覆盖
 >   YouTube、侧边栏按站点收起笔记/概览/问答。**真实网络实测**：`dQw4w9WgXcQ`
 >   冷启动 739 ms，6 轨，选人工 en 轨，61 条字幕 → 12 段，二次命中缓存。
-> - 测试 608 → 653 全绿。下一步是 F3（YouTube 侧接通概览与笔记）。
+> - F2 第二段（浏览器实测后修）：后台直连 InnerTube 被判定为脚本，改为借页面身份
+>   发出并带客户端标识头；新增「字幕语言范围」（默认中英），修掉「候选全是自动轨
+>   时退回列表第一条」导致默认选中阿拉伯文轨的问题。
+> - 测试 608 → 674 全绿。下一步是 F3（YouTube 侧接通概览与笔记）。
 
 ```mermaid
 flowchart LR

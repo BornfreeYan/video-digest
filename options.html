@@ -13,10 +13,19 @@
     <section class="card">
       <h2>字幕</h2>
       <p class="hint">
-        字幕由 B 站官方接口提供，<strong>无需配置密钥</strong>。
-        部分字幕（含 AI 生成字幕）仅在登录后可见，
-        请先在浏览器中登录 B 站账号。
+        字幕由站点官方接口提供，<strong>无需配置密钥</strong>。
+        B 站部分字幕（含 AI 生成字幕）仅在登录后可见，请先在浏览器中登录账号。
       </p>
+
+      <label class="field">
+        <span class="field-label">字幕语言范围</span>
+        <select id="subtitleLangScope"></select>
+        <span class="field-hint">
+          决定自动选哪条字幕轨，也决定切换菜单里能看到哪些语言。
+          YouTube 以英文为主、B 站以中文为主，范围外的语言多是机翻轨或他人投稿的翻译轨。
+          选「不限」时按下面的优先级在全部语言里挑。
+        </span>
+      </label>
     </section>
 
     <section class="card">

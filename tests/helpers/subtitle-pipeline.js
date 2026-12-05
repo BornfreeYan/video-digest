@@ -77,6 +77,8 @@ function createPipeline({ bvid, tracksAt, contentAt, loggedOut = false, viewAt }
     // transcript-service 顶层要用它取 YouTube 字幕；这台管线只跑 B 站，
     // 但不能少这一项，否则顶层 require 在 vm 里没有定义。
     BILI_SITE_YOUTUBE: require("../../lib/sites/youtube.js"),
+    // transcript-service 顶层要用它判断字幕语言范围。
+    BILI_SETTINGS: require("../../settings.js"),
   });
   for (const file of ["wbi.js", "bili-api.js", "transcript-service.js"]) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, "lib", file), "utf8"), context, { filename: file });

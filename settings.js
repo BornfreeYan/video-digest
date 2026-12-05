@@ -8,6 +8,26 @@ var BILI_SETTINGS = (() => {
     ANTHROPIC: "anthropic",
   });
 
+  // 字幕语言范围。B 站以中文为主、YouTube 以英文为主，落到别的语言基本都是
+  // 机翻轨或者观众投稿的翻译轨，对理解原文没帮助——实测过一次默认挑中阿拉伯
+  // 文轨，就是因为候选里只有自动轨时退回了列表第一条。
+  //
+  // allowed 是「基础语言码」白名单：zh-CN / zh-Hans / ai-zh 都算 zh。
+  // auto 为 null 表示不设限。
+  const SUBTITLE_SCOPES = Object.freeze({
+    ZH_EN: "zh-en",
+    ZH: "zh",
+    EN: "en",
+    AUTO: "auto",
+  });
+
+  const SUBTITLE_SCOPE_OPTIONS = Object.freeze([
+    Object.freeze({ id: SUBTITLE_SCOPES.ZH_EN, label: "中英（推荐）", allowed: ["zh", "en"] }),
+    Object.freeze({ id: SUBTITLE_SCOPES.ZH, label: "只要中文", allowed: ["zh"] }),
+    Object.freeze({ id: SUBTITLE_SCOPES.EN, label: "只要英文", allowed: ["en"] }),
+    Object.freeze({ id: SUBTITLE_SCOPES.AUTO, label: "不限（其它语言也显示）", allowed: null }),
+  ]);
+
   // OpenCode 的网关（Go 订阅 / 按量计费）要求每个推理请求都带 x-opencode-session，
   // 缺了回 400 MissingSessionID。三种策略的区别只在「这个 id 怎么算出来」：
   // - per-video：按 platform|videoId|page 稳定派生，一部视频的所有请求共用一条会话
@@ -255,6 +275,9 @@ var BILI_SETTINGS = (() => {
       "ai-zh",
       "ai-en",
     ]),
+    // 只在白名单内的语言里选轨；不在范围内就报错，而不是退回列表第一条
+    // （那条路会挑中观众投稿的冷门语种）。
+    subtitleLangScope: SUBTITLE_SCOPES.ZH_EN,
   });
 
   const LANG_CODE_PATTERN = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$/;
@@ -324,8 +347,38 @@ var BILI_SETTINGS = (() => {
     return Math.min(max, Math.max(min, number));
   }
 
-  function normalizeLangPreference(input) {
-    if (!Array.isArray(input)) return [...DEFAULTS.subtitleLangPreference];
+  const SUBTITLE_SCOPE_IDS = Object.freeze(SUBTITLE_SCOPE_OPTIONS.map((item) => item.id));
+
+  function normalizeSubtitleScope(input) {
+    return SUBTITLE_SCOPE_IDS.includes(input) ? input : DEFAULTS.subtitleLangScope;
+  }
+
+  /** 当前设置允许的基础语言码白名单；null 表示不设限。 */
+  function subtitleScopeAllowed(settings) {
+    const scope = normalize(settings).subtitleLangScope;
+    const option = SUBTITLE_SCOPE_OPTIONS.find((item) => item.id === scope);
+    return option?.allowed ? [...option.allowed] : null;
+  }
+
+  /**
+   * 轨道语言是否落在范围内。B 站的机翻轨带 `ai-` 前缀，地区码带国家后缀，
+   * 一律先折成基础语言再比：zh-CN / zh-Hans / ai-zh 都算 zh。
+   *
+   * 拿不到语言码时返回 true：那说明这条轨没有可判断的信息（旧缓存里就没有），
+   * 判成 false 会让一批本来可用的缓存与轨道凭空消失。
+   */
+  function languageInScope(language, allowed) {
+    if (!allowed) return true;
+    const base = String(language || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^ai[-_]/, "")
+      .split("-")[0];
+    if (!base) return true;
+    return allowed.includes(base);
+  }
+
+  function normalizeLangPreference(input) {    if (!Array.isArray(input)) return [...DEFAULTS.subtitleLangPreference];
     const cleaned = input
       .map((lang) => (typeof lang === "string" ? lang.trim() : ""))
       .filter((lang) => LANG_CODE_PATTERN.test(lang))
@@ -716,6 +769,7 @@ var BILI_SETTINGS = (() => {
       customSystemPrompts: normalizeCustomSystemPrompts(source),
       customReasoningEffort: normalizeCustomReasoningEffort(source),
       subtitleLangPreference: normalizeLangPreference(source.subtitleLangPreference),
+      subtitleLangScope: normalizeSubtitleScope(source.subtitleLangScope),
     };
   }
 
@@ -788,6 +842,11 @@ var BILI_SETTINGS = (() => {
     CUSTOM_PRESET_ID,
     SESSION_MODES,
     SESSION_MODES_WITH_LABELS,
+    SUBTITLE_SCOPES,
+    SUBTITLE_SCOPE_OPTIONS,
+    normalizeSubtitleScope,
+    subtitleScopeAllowed,
+    languageInScope,
     EXTRA_HEADERS_LIMITS,
     FORBIDDEN_HEADERS,
     DEFAULTS,

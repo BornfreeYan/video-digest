@@ -65,7 +65,7 @@ function makeFakeCache(initial = {}) {
   };
 }
 
-function makeHarness({ cache = makeFakeCache(), learningRecords = {} } = {}) {
+function makeHarness({ cache = makeFakeCache(), learningRecords = {}, settings } = {}) {
   const idb = createMemoryIndexedDb();
   const learningRepo = LEARNING_STORE.createLearningRepository({
     driver: IDB.createObjectStoreDriver({ storeName: "learning", indexedDB: idb }),
@@ -95,7 +95,7 @@ function makeHarness({ cache = makeFakeCache(), learningRecords = {} } = {}) {
     cache,
     dataReady: async () => {},
     learningRepository: () => repo,
-    getSettings: async () => ({ subtitleLangPreference: "" }),
+    getSettings: async () => ({ subtitleLangPreference: "", ...settings }),
     logDebug: () => {},
     logError: () => {},
   });
@@ -364,15 +364,21 @@ test("简体正文为空时改用同语种里有内容的中文（中国），�
 });
 
 test("网络层错误码原样透出", async () => {
+  // 这个桩会一直生效到文件末尾，必须还原：否则后面每个用例都在拿它取视频信息。
+  const original = globalThis.BILI_API.fetchVideoInfo;
   globalThis.BILI_API.fetchVideoInfo = async () => {
     const error = new Error("风控了");
     error.code = "RISK_CONTROL";
     throw error;
   };
-  const { service } = baseDeps();
-  const result = await service.fetchTranscript(BVID);
-  assert.equal(result.success, false);
-  assert.equal(result.error, "RISK_CONTROL");
+  try {
+    const { service } = baseDeps();
+    const result = await service.fetchTranscript(BVID);
+    assert.equal(result.success, false);
+    assert.equal(result.error, "RISK_CONTROL");
+  } finally {
+    globalThis.BILI_API.fetchVideoInfo = original;
+  }
 });
 
 // ============================================================
@@ -409,4 +415,43 @@ test("persistable 剥离响应专用的标志字段", () => {
     videoInfo: { title: "标题" },
   });
   assert.deepEqual(cleaned, { videoInfo: { title: "标题" } });
+});
+
+// ============================================================
+// 字幕语言范围（与 YouTube 侧共用同一套规则）
+// ============================================================
+
+test("只有中文轨、范围却只要英文时，明确报 NO_TRACK_IN_SCOPE", async () => {
+  // 默认桩里带一条 en-US，这里改成「只有中文」，才能验证范围真的在拦。
+  const original = globalThis.BILI_API.fetchSubtitleTracks;
+  globalThis.BILI_API.fetchSubtitleTracks = async () => ({
+    tracks: [
+      { url: "https://subtitle.example/json", lang: "zh-CN", langLabel: "中文", isAi: false },
+      { url: "https://subtitle.example/ai", lang: "ai-zh", langLabel: "AI 中文", isAi: true },
+    ],
+    needLogin: false,
+  });
+  try {
+    const harness = makeHarness({ settings: { subtitleLangScope: "en" } });
+    const result = await harness.service.fetchTranscript(BVID, { page: 1 });
+
+    assert.equal(result.success, false);
+    assert.equal(result.error, "NO_TRACK_IN_SCOPE");
+    assert.match(result.message, /字幕语言范围/);
+    // 拉过列表才知道没有英文字幕，所以这次一定走过网络。
+    assert.ok(apiCalls.includes("fetchVideoInfo"));
+  } finally {
+    globalThis.BILI_API.fetchSubtitleTracks = original;
+  }
+});
+
+test("中英范围内的中文视频照常取到中文轨，菜单只列范围内的语言", async () => {
+  const harness = makeHarness({ settings: { subtitleLangScope: "zh-en" } });
+  const result = await harness.service.fetchTranscript(BVID, { page: 1 });
+
+  assert.equal(result.success, true);
+  assert.equal(result.language, "zh-CN");
+  for (const track of result.availableTracks) {
+    assert.match(track.lang, /^(zh|en|ai-)/i);
+  }
 });

@@ -909,16 +909,18 @@ button {
     background-color var(--dur) var(--ease);
 }
 
+/* 这个三角是「这里能点」的唯一提示：徽章本身长得像状态标签，实测用户会
+   以为「English (auto-generated) · AI」只是个说明。所以画大一点、不用半透明。 */
 .lang-menu > summary::after {
   width: 0;
   height: 0;
   margin: 0;
-  border-right: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  border-top: 5px solid currentColor;
-  border-left: 4px solid transparent;
+  border-right: 4.5px solid transparent;
+  border-bottom: 4.5px solid transparent;
+  border-top: 6px solid currentColor;
+  border-left: 4.5px solid transparent;
   transform: none;
-  opacity: 0.8;
+  opacity: 1;
 }
 
 .lang-menu > summary:hover {

@@ -14,6 +14,7 @@ const fields = {
   model: document.getElementById("aiModel"),
   concurrency: document.getElementById("aiConcurrency"),
   timeout: document.getElementById("aiTimeoutSeconds"),
+  subtitleLangScope: document.getElementById("subtitleLangScope"),
   sessionMode: document.getElementById("aiSessionMode"),
   sessionId: document.getElementById("aiSessionId"),
   sessionIdField: document.getElementById("sessionIdField"),
@@ -104,6 +105,26 @@ function fillSessionModes() {
   }
 }
 
+function fillSubtitleScopes() {
+  for (const item of BILI_SETTINGS.SUBTITLE_SCOPE_OPTIONS) {
+    const option = document.createElement("option");
+    option.value = item.id;
+    option.textContent = item.label;
+    fields.subtitleLangScope.appendChild(option);
+  }
+}
+
+// 字幕语言范围只影响取轨，不涉及权限与密钥，改完即存，不必去点「保存并授权」。
+async function saveSubtitleScope() {
+  const stored = await chrome.storage.local.get(BILI_SETTINGS.STORAGE_KEY);
+  const settings = BILI_SETTINGS.normalize({
+    ...stored[BILI_SETTINGS.STORAGE_KEY],
+    subtitleLangScope: fields.subtitleLangScope.value,
+  });
+  await chrome.storage.local.set({ [BILI_SETTINGS.STORAGE_KEY]: settings });
+  showStatus("字幕语言范围已保存");
+}
+
 // 固定 id 这一栏只在对应策略下才有意义，其余时候收起，少一个要填的空。
 function toggleSessionIdField() {
   fields.sessionIdField.hidden = fields.sessionMode.value !== BILI_SETTINGS.SESSION_MODES.FIXED;
@@ -192,6 +213,7 @@ function currentSettings(storedExtras = {}) {
     aiSessionMode: fields.sessionMode.value,
     aiSessionId: fields.sessionId.value,
     aiExtraHeaders: fields.extraHeaders.value,
+    subtitleLangScope: fields.subtitleLangScope.value,
     analysisChunkMode: fields.chunkMode.value,
     analysisOverlapChars: fields.overlapChars.value,
     uiFontScale: fields.uiFontScale.value,
@@ -294,6 +316,7 @@ function showModelOptions(models) {
 async function load() {
   fillPresets();
   fillSessionModes();
+  fillSubtitleScopes();
   const stored = await chrome.storage.local.get(BILI_SETTINGS.STORAGE_KEY);
   const settings = BILI_SETTINGS.normalize(stored[BILI_SETTINGS.STORAGE_KEY]);
 
@@ -307,6 +330,7 @@ async function load() {
   fields.sessionMode.value = settings.aiSessionMode;
   fields.sessionId.value = settings.aiSessionId;
   fields.extraHeaders.value = settings.aiExtraHeaders;
+  fields.subtitleLangScope.value = settings.subtitleLangScope;
   toggleSessionIdField();
   fields.chunkMode.value = settings.analysisChunkMode;
   fields.overlapChars.value = settings.analysisOverlapChars;
@@ -640,6 +664,7 @@ document.getElementById("fetchModelsBtn").addEventListener("click", fetchModels)
 document.getElementById("testBtn").addEventListener("click", testConnection);
 document.getElementById("generateSessionIdBtn").addEventListener("click", generateSessionId);
 fields.sessionMode.addEventListener("change", toggleSessionIdField);
+fields.subtitleLangScope.addEventListener("change", saveSubtitleScope);
 
 document.getElementById("backupExportBtn").addEventListener("click", exportBackup);
 document.getElementById("backupImportBtn").addEventListener("click", () => {

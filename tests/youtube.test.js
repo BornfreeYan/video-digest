@@ -277,7 +277,9 @@ test("YouTube 取字幕返回与 B 站同形状的结果", async () => {
   assert.ok(result.segments.every((segment) => Number.isFinite(segment.start)));
   assert.equal(result.videoInfo.title, "Rick Astley - Never Gonna Give You Up");
   assert.equal(result.videoInfo.owner, "Rick Astley");
-  assert.equal(result.availableTracks.length, 3);
+  // 默认语言范围是中英：日语轨不进菜单，所以这里只剩 en 人工 + en ASR。
+  assert.equal(result.availableTracks.length, 2);
+  assert.ok(result.availableTracks.every((track) => ["en", "zh"].includes(track.lang.split("-")[0])));
   assert.equal(typeof result.transcriptText, "string");
   assert.equal(typeof result.transcriptTextTimestamped, "string");
 });
@@ -302,7 +304,7 @@ test("第二次取同一视频走缓存，不再发请求", async () => {
 test("缓存按语言命不中时重新取，不是直接返回旧语言", async () => {
   const tracks = [
     { baseUrl: "https://www.youtube.com/api/timedtext?v=x&lang=en", languageCode: "en", name: { simpleText: "English" } },
-    { baseUrl: "https://www.youtube.com/api/timedtext?v=x&lang=ja", languageCode: "ja", name: { simpleText: "日本語" } },
+    { baseUrl: "https://www.youtube.com/api/timedtext?v=x&lang=zh-Hans", languageCode: "zh-Hans", name: { simpleText: "中文（简体）" } },
   ];
   const fetchImpl = async (url) => {
     if (String(url).includes("/youtubei/")) return jsonResponse(playerResponse({ tracks }));
@@ -311,10 +313,10 @@ test("缓存按语言命不中时重新取，不是直接返回旧语言", async
   const { service } = makeService({ fetchImpl });
 
   await service.fetchYoutubeTranscript(VIDEO_ID);
-  const japanese = await service.fetchYoutubeTranscript(VIDEO_ID, { lang: "ja" });
-  assert.equal(japanese.fromCache, false);
-  assert.equal(japanese.language, "ja");
-  assert.equal(japanese.isAiSubtitle, false);
+  const chinese = await service.fetchYoutubeTranscript(VIDEO_ID, { lang: "zh-Hans" });
+  assert.equal(chinese.fromCache, false);
+  assert.equal(chinese.language, "zh-Hans");
+  assert.equal(chinese.isAiSubtitle, false);
 });
 
 test("无效 id 返回错误对象而不是抛异常，界面才能显示文案", async () => {
