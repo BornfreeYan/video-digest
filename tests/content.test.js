@@ -221,7 +221,7 @@ test("background 广播外观变更时已注入的按钮会重涂", async () => 
   const { runtimeMessageListeners } = await run({ dom });
 
   const digest = toolbar.children.find((child) => child.id === DIGEST_ID);
-  assert.match(digest.style.cssText, /rgb\(251,114,153\)/, "默认是品牌粉");
+  assert.match(digest.style.cssText, /rgb\(217,119,87\)/, "默认是暖珊瑚");
 
   for (const listener of runtimeMessageListeners) {
     listener({ action: "appearanceChanged", accentTheme: "amber" }, {});

@@ -237,7 +237,7 @@ test("theme.css 为每套非默认色板配齐明暗两套文字安全色", () =
   const settings = require("../settings.js");
   const css = fs.readFileSync(path.join(ROOT, "theme.css"), "utf8");
   for (const id of Object.keys(settings.ACCENT_THEMES)) {
-    if (id === "pink") continue; // 默认色板就在 :root 基底里，不需要覆盖块
+    if (id === "claude") continue; // 默认色板就在 :root 基底里，不需要覆盖块
     assert.match(css, new RegExp(`\\[data-accent-theme=["']${id}["']\\]`), id);
     assert.match(
       css,
@@ -251,10 +251,10 @@ test("点选主题色色板即时写入存储并落到根节点", async () => {
   const settings = require("../settings.js");
   const ctx = await createContext();
 
-  // 载入后存储里没有外观配置，默认粉色应处于选中态
+  // 载入后存储里没有外观配置，默认色板（claude，排在第一位）应处于选中态
   assert.equal(ctx.accentRow.children[0].classList.contains("active"), true);
 
-  const indigo = ctx.accentRow.children[1];
+  const indigo = ctx.accentRow.children[2];
   await indigo.dispatch("click");
   // saveAppearance 是异步落库，等它把微任务跑完
   await new Promise((resolve) => setImmediate(resolve));

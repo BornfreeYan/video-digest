@@ -165,6 +165,11 @@ async function refreshVideoNoteSeconds() {
     videoNoteSeconds = new Set();
     return;
   }
+  // YouTube 侧这一期没有笔记库，不必也不该拿视频 id 去问 B 站的笔记接口。
+  if (state.platform !== "bilibili") {
+    videoNoteSeconds = new Set();
+    return;
+  }
   try {
     const result = await sendToBackground(
       { action: "getNotes", bvid: state.bvid, page: state.page },
@@ -249,8 +254,9 @@ function describeTranscriptError(errorResult) {
 }
 
 function switchTab(tab) {
-  // YouTube 侧本期只有字幕页，其余标签是 hidden 的；键盘/程序化调用也要挡住。
-  if (state.platform === "youtube" && tab !== "transcript") return;
+  // YouTube 侧还没有笔记 / 问答：它们按 BV 号建键，hidden 掉的标签也要在
+  // 程序化调用这条路上挡住。
+  if (state.platform === "youtube" && (tab === "notes" || tab === "qa")) return;
   state.tab = tab;
   for (const button of document.querySelectorAll(".tab")) {
     const active = button.dataset.tab === tab;
@@ -321,11 +327,12 @@ function isBilibiliPage(value) {
 // 时间戳链接。YouTube 这一期只做只读阅读，所以这些入口先按站点收起，
 // 而不是让用户点进去收一个「没有识别到 BV 号」。
 function updateTabAvailability(platform) {
-  const youtube = platform === "youtube";
+  // YouTube 侧接上了概览；笔记与问答要按 BV 号建键，等迁移完再放开。
+  const blocked = platform === "youtube" ? ["notes", "qa"] : [];
   for (const button of document.querySelectorAll(".tab")) {
-    button.hidden = youtube && button.dataset.tab !== "transcript";
+    button.hidden = blocked.includes(button.dataset.tab);
   }
-  if (youtube && state.tab !== "transcript") switchTab("transcript");
+  if (blocked.includes(state.tab)) switchTab("transcript");
 }
 
 let tabSyncSequence = 0;
@@ -1149,10 +1156,13 @@ async function analyze({ force = false, retryFailed = false } = {}) {
   // 旧视频的概览不许写进当前界面。
   const requestedBvid = state.bvid;
   const requestedPage = state.page;
+  const requestedPlatform = state.platform;
   const previousAnalysis = state.analysis;
   const previousFailures = state.analysisFailures;
   const taskId = await startAiTask("analysis", {
     bvid: requestedBvid,
+    videoId: requestedBvid,
+    platform: requestedPlatform,
     page: requestedPage,
   });
   if (!taskId) {
@@ -1161,7 +1171,12 @@ async function analyze({ force = false, retryFailed = false } = {}) {
       "已经有一个概览任务在运行，可等它完成或取消后再试。";
     return;
   }
-  state.aiTasks.analysis = { id: taskId, bvid: requestedBvid, page: requestedPage };
+  state.aiTasks.analysis = {
+    id: taskId,
+    bvid: requestedBvid,
+    page: requestedPage,
+    platform: requestedPlatform,
+  };
   el("cancelAnalysisBtn").disabled = false;
   el("cancelAnalysisBtn").textContent = "停止生成";
   el("overviewEmpty").hidden = true;
@@ -1177,6 +1192,8 @@ async function analyze({ force = false, retryFailed = false } = {}) {
       action: retryFailed ? "retryFailedAnalysis" : "analyzeTranscript",
       taskId,
       bvid: requestedBvid,
+      videoId: requestedBvid,
+      platform: requestedPlatform,
       page: requestedPage,
       forceRefresh: force,
     });
@@ -1340,7 +1357,9 @@ function renderQuoteCard(quote, { nested = false } = {}) {
       }
     }, 1500);
   });
-  actions.appendChild(saveBtn);
+  // 笔记库现在只按 BV 号建键。YouTube 侧先不给这个按钮，
+  // 免得用户点进去收一个「没有识别到 BV 号」。
+  if (state.platform === "bilibili") actions.appendChild(saveBtn);
 
   card.append(head, text, actions);
   return card;

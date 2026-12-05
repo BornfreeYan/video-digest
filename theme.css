@@ -13,27 +13,27 @@
 
 :root {
   /* 文字浓度三档共用的变量：默认「清晰」，正文吃全对比度 */
-  --text-strong: #1c1519;
+  --text-strong: #1f1d1a;
   --reading-text: var(--text);
   --reading-weight: 400;
 
-  /* 强调色拿来做文字时用这一档：默认色板（B站粉）的填充色明度太高，
-     直接当文字在浅色卡片上只有 2.5:1，这里换过 AA 校准的深一档 */
-  --accent-text: #c9385f;
-  --accent-text-strong: #a52a4b;
+  /* 强调色拿来做文字时用这一档：默认色板（暖珊瑚）的填充色明度偏高，
+     直接当文字在浅色卡片上不够看，这里换过 AA 校准的深一档 */
+  --accent-text: #b5543a;
+  --accent-text-strong: #94422c;
 }
 
 :root[data-theme-mode="dark"] {
-  --text-strong: #ffffff;
-  --accent-text: #fb7299;
-  --accent-text-strong: #ffa1c2;
+  --text-strong: #f7f5ef;
+  --accent-text: #e9a189;
+  --accent-text-strong: #f3c4b1;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme-mode="light"]) {
-    --text-strong: #ffffff;
-    --accent-text: #fb7299;
-    --accent-text-strong: #ffa1c2;
+    --text-strong: #f7f5ef;
+    --accent-text: #e9a189;
+    --accent-text-strong: #f3c4b1;
   }
 }
 
@@ -49,7 +49,16 @@
 /* ---------- 色板：浅色值 ----------
  * 每套四个变量成对出现：accent / accent-strong 只做填充（按钮、胶囊底），
  * accent-text / accent-text-strong 才能落到文字上；后者在各自模式的
- * 卡片底色上均通过 WCAG AA（≥ 4.5:1），换色板不会把文字拖进不可读区。 */
+ * 卡片底色上均通过 WCAG AA（≥ 4.5:1），换色板不会把文字拖进不可读区。
+ * 默认板（claude）的填充色写在 sidepanel.css / options.css 的 :root 里，
+ * 这里只放需要覆盖基底的其它色板。 */
+
+:root[data-accent-theme="pink"] {
+  --accent: #fb7299;
+  --accent-strong: #f0567e;
+  --accent-text: #c9385f;
+  --accent-text-strong: #a52a4b;
+}
 
 :root[data-accent-theme="indigo"] {
   --accent: #4c6ef5;
@@ -83,6 +92,13 @@
  * 深色卡片底上文字要「更亮」而非「更深」，各板的文字档换成填充色本身
  * 或再亮一档；选择器多一层 data-theme-mode，压过上面的浅色值。 */
 
+:root[data-theme-mode="dark"][data-accent-theme="pink"] {
+  --accent: #fb7299;
+  --accent-strong: #ffa1c2;
+  --accent-text: #ffa1c2;
+  --accent-text-strong: #ffc7d8;
+}
+
 :root[data-theme-mode="dark"][data-accent-theme="indigo"] {
   --accent: #748ffc;
   --accent-strong: #91a7ff;
@@ -112,6 +128,13 @@
 }
 
 @media (prefers-color-scheme: dark) {
+  :root:not([data-theme-mode="light"])[data-accent-theme="pink"] {
+    --accent: #fb7299;
+    --accent-strong: #ffa1c2;
+    --accent-text: #ffa1c2;
+    --accent-text-strong: #ffc7d8;
+  }
+
   :root:not([data-theme-mode="light"])[data-accent-theme="indigo"] {
     --accent: #748ffc;
     --accent-strong: #91a7ff;

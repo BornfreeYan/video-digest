@@ -5,27 +5,27 @@
 
 :root {
   /* accent 系只做填充；落到文字上一律走 --accent-text（theme.css） */
-  --accent: #fb7299;
-  --accent-strong: #f0567e;
+  --accent: #d97757;
+  --accent-strong: #c96442;
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
 
-  --bg: #faf6f7;
+  --bg: #faf9f5;
   /* 卡片与侧边栏同色族：与纸面统一的暖白，不再用刺眼的纯白 */
-  --card: #fdf8fa;
+  --card: #ffffff;
   /* 输入框要再白一点，在暖白卡片上才有「可以填」的落差 */
   --input: #ffffff;
-  --bg-hover: #f5eff1;
-  --text: #2b2629;
-  --text-muted: #6e6569;
-  --text-faint: #a29a9e;
-  --border: #ece4e7;
-  --border-strong: #dcd2d6;
+  --bg-hover: #f3f1ea;
+  --text: #1f1d1a;
+  --text-muted: #6b6660;
+  --text-faint: #9c968c;
+  --border: #e7e3d7;
+  --border-strong: #d7d2c3;
   --danger: #e0485a;
   --warn: #9a5b00;
   --ok: #2e9e5b;
 
-  --shadow-sm: 0 1px 3px rgba(88, 60, 72, 0.06);
-  --shadow-md: 0 8px 24px rgba(88, 60, 72, 0.10);
+  --shadow-sm: 0 1px 3px rgba(58, 52, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(58, 52, 42, 0.10);
 
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -49,15 +49,15 @@ html body {
    data-theme-mode 承接用户手动选择的明暗。两处列表一致，改动请同步。 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme-mode="light"]) {
-    --bg: #17181a;
-    --card: #1f2022;
+    --bg: #1c1b19;
+    --card: #262523;
     --input: var(--bg);
-    --bg-hover: #27282b;
-    --text: #e3e5e7;
-    --text-muted: #9499a0;
-    --text-faint: #6b7076;
-    --border: #2f3134;
-    --border-strong: #3c3f43;
+    --bg-hover: #302e2a;
+    --text: #f2efe7;
+    --text-muted: #a8a49b;
+    --text-faint: #7c786f;
+    --border: #3a3733;
+    --border-strong: #4a4640;
     --warn: #e0a15a;
     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
     --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -65,15 +65,15 @@ html body {
 }
 
 :root[data-theme-mode="dark"] {
-  --bg: #17181a;
-  --card: #1f2022;
+  --bg: #1c1b19;
+  --card: #262523;
   --input: var(--bg);
-  --bg-hover: #27282b;
-  --text: #e3e5e7;
-  --text-muted: #9499a0;
-  --text-faint: #6b7076;
-  --border: #2f3134;
-  --border-strong: #3c3f43;
+  --bg-hover: #302e2a;
+  --text: #f2efe7;
+  --text-muted: #a8a49b;
+  --text-faint: #7c786f;
+  --border: #3a3733;
+  --border-strong: #4a4640;
   --warn: #e0a15a;
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -86,7 +86,7 @@ html body {
 body {
   margin: 0;
   padding: 40px 16px;
-  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: ui-sans-serif, "Inter", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 14px;
   line-height: 1.5;
   color: var(--text);
@@ -134,6 +134,9 @@ h1 {
   gap: 10px;
   margin: 0 0 24px;
   font-size: 22px;
+  /* 衬线只给页面标题：正文保持系统无衬线，中英混排的正文用衬线反而难读。 */
+  font-family: ui-serif, Georgia, "Songti SC", "Noto Serif CJK SC", serif;
+  letter-spacing: -0.01em;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
@@ -144,8 +147,8 @@ h1::before {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: linear-gradient(135deg, #fb7299 0%, #f0567e 100%);
-  box-shadow: 0 2px 8px rgba(251, 114, 153, 0.35);
+  background: linear-gradient(135deg, #e08a6b 0%, #c96442 100%);
+  box-shadow: 0 2px 8px rgba(201, 100, 66, 0.3);
 }
 
 .card {

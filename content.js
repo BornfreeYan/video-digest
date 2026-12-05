@@ -156,7 +156,7 @@
   // 主题色跟随设置页的色板：accentFill 是 RGB 分量串，供实心与半透明两种
   // 底色复用。色值取 ACCENT_THEMES[].swatch（浅色填充档），与 theme.css 的
   // 浅色 --accent 同源——按钮落在浅色的 B 站页面上，不跟面板的明暗模式走。
-  let accentFill = "251,114,153";
+  let accentFill = "217,119,87";
   const themedButtons = new Set();
 
   function accentRgb(swatch) {

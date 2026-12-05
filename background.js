@@ -86,6 +86,7 @@ const {
 // 概览生成管线在 lib/analysis-service.js。
 const {
   analyzeTranscript: handleAnalyzeTranscript,
+  analyzeYoutubeTranscript: handleAnalyzeYoutubeTranscript,
   retryFailedAnalysis: handleRetryFailedAnalysis,
 } = BILI_ANALYSIS_SERVICE.createAnalysisService({
   cache: BILI_CACHE,
@@ -93,6 +94,9 @@ const {
   learningRepository,
   getSettings,
   ensureTranscript,
+  // YouTube 的字幕要借页面身份取，调用方按次把 fetch 传进来。
+  ensureYoutubeTranscript: (videoId, options = {}) =>
+    handleFetchYoutubeTranscript(videoId, options),
   updateCache,
   persistable,
   loadPromptSection,
@@ -554,14 +558,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.action === "analyzeTranscript") {
+    // platform 缺省按 B 站处理；YouTube 那条要带页面身份的 fetch 才能取字幕。
     runManagedAiOperation(
       message.taskId,
-      (signal) => handleAnalyzeTranscript(message.bvid, {
-        page: message.page,
-        forceRefresh: message.forceRefresh,
-        signal,
-        taskId: message.taskId,
-      }),
+      (signal) => (message.platform === "youtube"
+        ? handleAnalyzeYoutubeTranscript(message.videoId || message.bvid, {
+          forceRefresh: message.forceRefresh,
+          signal,
+          taskId: message.taskId,
+          fetch: createPageFetch(sender.tab?.id) || undefined,
+        })
+        : handleAnalyzeTranscript(message.bvid, {
+          page: message.page,
+          forceRefresh: message.forceRefresh,
+          signal,
+          taskId: message.taskId,
+        })),
       { autoFinish: true },
     )
       .then(sendResponse)
@@ -572,11 +584,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.action === "retryFailedAnalysis") {
     runManagedAiOperation(
       message.taskId,
-      (signal) => handleRetryFailedAnalysis(message.bvid, {
-        page: message.page,
-        signal,
-        taskId: message.taskId,
-      }),
+      (signal) => (message.platform === "youtube"
+        // YouTube 这边不做「只补失败块」的精细重试：整份重跑一遍，
+        // 语义简单，也不会出现跨站补块的键错位。
+        ? handleAnalyzeYoutubeTranscript(message.videoId || message.bvid, {
+          forceRefresh: true,
+          signal,
+          taskId: message.taskId,
+          fetch: createPageFetch(sender.tab?.id) || undefined,
+        })
+        : handleRetryFailedAnalysis(message.bvid, {
+          page: message.page,
+          signal,
+          taskId: message.taskId,
+        })),
       { autoFinish: true },
     )
       .then(sendResponse)

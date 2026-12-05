@@ -427,12 +427,12 @@ test("概览分块模式默认自动，并只接受自动、较短、较长三�
 });
 
 test("外观三项：默认值、非法值回退与合法值透传", () => {
-  assert.equal(settings.normalize({}).accentTheme, "pink");
+  assert.equal(settings.normalize({}).accentTheme, "claude");
   assert.equal(settings.normalize({}).themeMode, "system");
   assert.equal(settings.normalize({}).textDensity, "clear");
 
   assert.equal(settings.normalize({ accentTheme: "indigo" }).accentTheme, "indigo");
-  assert.equal(settings.normalize({ accentTheme: "neon-green" }).accentTheme, "pink");
+  assert.equal(settings.normalize({ accentTheme: "neon-green" }).accentTheme, "claude");
   assert.equal(settings.normalize({ themeMode: "dark" }).themeMode, "dark");
   assert.equal(settings.normalize({ themeMode: "sepia" }).themeMode, "system");
   assert.equal(settings.normalize({ textDensity: "soft" }).textDensity, "soft");
@@ -607,4 +607,19 @@ test("SYSTEM_PROMPT_CAPABILITIES 覆盖全部内置系统提示词文件", () =>
     "qa.md",
     "translation.md",
   ].sort());
+});
+
+test("换默认色板时，旧默认值一次性迁移到新默认", () => {
+  const settings = require("../settings.js");
+  // 老配置：没有迁移标记，色板存的是旧默认 pink → 迁到 claude。
+  assert.equal(settings.normalize({ accentTheme: "pink" }).accentTheme, "claude");
+  // 迁移后用户手动选回粉色，不能再被改走。
+  assert.equal(
+    settings.normalize({ accentTheme: "pink", appearanceMigrated: true }).accentTheme,
+    "pink",
+  );
+  // 其它色板与非法值的老配置行为不变。
+  assert.equal(settings.normalize({ accentTheme: "teal" }).accentTheme, "teal");
+  assert.equal(settings.normalize({ accentTheme: "neon" }).accentTheme, "claude");
+  assert.equal(settings.normalize({}).accentTheme, "claude");
 });

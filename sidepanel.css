@@ -13,23 +13,23 @@
   /* 品牌色。accent 系只做填充（按钮底、胶囊底、进度条），
      落到文字上一律走 --accent-text（浅色下是校准过的深一档，
      定义见 theme.css）——填充色明度太高，直接当文字对比度不达标。 */
-  --accent: #fb7299;
-  --accent-strong: #f0567e;
+  --accent: #d97757;
+  --accent-strong: #c96442;
   /* 浅底随色板走：color-mix 让 10%/18% 两档透明粉跟着 accent 换色 */
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --accent-soft-strong: color-mix(in srgb, var(--accent) 18%, transparent);
 
   /* 暖纸面（浅色）：背景带一点粉调，卡片是同一色族里略浅的暖白，
      三个标签页才不会有「这页红、那页白」的割裂感 */
-  --bg: #faf6f7;
-  --card: #fdf8fa;
-  --bg-hover: #f5eff1;
-  --bg-active: #efe7ea;
-  --text: #2b2629;
-  --text-muted: #6e6569;
-  --text-faint: #a29a9e;
-  --border: #ece4e7;
-  --border-strong: #dcd2d6;
+  --bg: #faf9f5;
+  --card: #ffffff;
+  --bg-hover: #f3f1ea;
+  --bg-active: #ebe8de;
+  --text: #1f1d1a;
+  --text-muted: #6b6660;
+  --text-faint: #9c968c;
+  --border: #e7e3d7;
+  --border-strong: #d7d2c3;
   --danger: #e0485a;
   --danger-soft: rgba(224, 72, 90, 0.12);
 
@@ -79,15 +79,15 @@ textarea,
  * 两处列表一致，改动请同步。 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme-mode="light"]) {
-    --bg: #17181a;
-    --card: #1f2022;
-    --bg-hover: #27282b;
-    --bg-active: #2e3034;
-    --text: #e3e5e7;
-    --text-muted: #9499a0;
-    --text-faint: #6b7076;
-    --border: #2f3134;
-    --border-strong: #3c3f43;
+    --bg: #1c1b19;
+    --card: #262523;
+    --bg-hover: #302e2a;
+    --bg-active: #383530;
+    --text: #f2efe7;
+    --text-muted: #a8a49b;
+    --text-faint: #7c786f;
+    --border: #3a3733;
+    --border-strong: #4a4640;
     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
     --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.45);
     --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.55);
@@ -95,15 +95,15 @@ textarea,
 }
 
 :root[data-theme-mode="dark"] {
-  --bg: #17181a;
-  --card: #1f2022;
-  --bg-hover: #27282b;
-  --bg-active: #2e3034;
-  --text: #e3e5e7;
-  --text-muted: #9499a0;
-  --text-faint: #6b7076;
-  --border: #2f3134;
-  --border-strong: #3c3f43;
+  --bg: #1c1b19;
+  --card: #262523;
+  --bg-hover: #302e2a;
+  --bg-active: #383530;
+  --text: #f2efe7;
+  --text-muted: #a8a49b;
+  --text-faint: #7c786f;
+  --border: #3a3733;
+  --border-strong: #4a4640;
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.45);
   --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.55);
@@ -161,7 +161,7 @@ body {
   /* 解释浮层用 absolute 贴在面板底部，需要 body 提供定位上下文 */
   position: relative;
   height: 100vh;
-  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: ui-sans-serif, "Inter", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 14px;
   line-height: 1.5;
   color: var(--text);

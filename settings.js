@@ -204,6 +204,8 @@ var BILI_SETTINGS = (() => {
   // 这里不存那两组色值，避免两处失同步。swatch 是浅色填充档，底色固定为
   // 浅色的场景（设置页色板圆点、播放页按钮）从这取值。
   const ACCENT_THEMES = Object.freeze({
+    // 默认板：暖纸面 + 珊瑚色，参照 Claude 的界面气质。放在第一位也是默认值。
+    claude: Object.freeze({ label: "暖珊瑚", swatch: "#d97757" }),
     pink: Object.freeze({ label: "B站粉", swatch: "#fb7299" }),
     indigo: Object.freeze({ label: "靛蓝", swatch: "#4c6ef5" }),
     teal: Object.freeze({ label: "松石绿", swatch: "#12b886" }),
@@ -255,7 +257,7 @@ var BILI_SETTINGS = (() => {
     analysisChunkMode: "auto",
     analysisOverlapChars: LIMITS.analysisOverlapChars.default,
     uiFontScale: LIMITS.uiFontScale.default,
-    accentTheme: "pink",
+    accentTheme: "claude",
     themeMode: THEME_MODES.SYSTEM,
     textDensity: TEXT_DENSITIES.CLEAR,
     // 各能力自定义系统提示词：{ "analysis.md": "..." }；缺 key / 空串 = 未自定义。
@@ -757,9 +759,18 @@ var BILI_SETTINGS = (() => {
         LIMITS.analysisOverlapChars,
       ),
       uiFontScale: normalizeUiFontScale(source),
-      accentTheme: Object.hasOwn(ACCENT_THEMES, source.accentTheme)
-        ? source.accentTheme
-        : DEFAULTS.accentTheme,
+      accentTheme: source.appearanceMigrated
+        ? (Object.hasOwn(ACCENT_THEMES, source.accentTheme)
+          ? source.accentTheme
+          : DEFAULTS.accentTheme)
+        // 换默认色板的一次性迁移：老配置里存的是旧默认（pink），当时用户
+        // 多半没主动选过。迁移标记随下一次保存落库，之后就完全听用户的——
+        // 他再手动选回粉色也不会被改回去。
+        : (source.accentTheme === "pink" ? DEFAULTS.accentTheme
+          : Object.hasOwn(ACCENT_THEMES, source.accentTheme)
+            ? source.accentTheme
+            : DEFAULTS.accentTheme),
+      appearanceMigrated: true,
       themeMode: Object.values(THEME_MODES).includes(source.themeMode)
         ? source.themeMode
         : DEFAULTS.themeMode,
