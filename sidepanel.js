@@ -921,19 +921,20 @@ function updateTranscriptControls(running) {
   running ||= state.aiTasks.rewrite?.kind;
   const busy = Boolean(running);
 
-  // YouTube 这一期只做只读阅读：顺句与翻译都要按 BV 号写缓存，
-  // 与其让用户点进去收一个「没有识别到 BV 号」，不如先收起这组入口。
-  const readOnly = state.platform !== "bilibili";
+  // 顺句要按 BV 号写缓存，YouTube 上没有；双语则来自 YouTube 另一条机翻轨，
+  // 两个站都能有——所以这两件事的开关条件不同。
+  const polishSupported = state.platform === "bilibili";
+  const hasTranslation = Object.keys(state.translated || {}).length > 0;
 
   const button = el("polishBtn");
-  button.hidden = readOnly || !state.isChinese;
+  button.hidden = !polishSupported || !state.isChinese;
   button.disabled = busy;
   button.textContent =
     running === "polish" ? "顺句中" : state.polishMode ? "恢复原文" : "顺句";
-  el("transcriptProcessMenu").hidden = readOnly || !state.data;
+  el("transcriptProcessMenu").hidden = !polishSupported || !state.data;
 
   const modes = el("transcriptMode");
-  modes.hidden = readOnly || !state.data;
+  modes.hidden = !state.data || (!polishSupported && !hasTranslation);
   for (const node of modes.querySelectorAll(".segmented-btn")) {
     const active = node.dataset.mode === state.transcriptMode;
     node.classList.toggle("active", active);
