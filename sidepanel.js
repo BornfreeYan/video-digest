@@ -15,6 +15,9 @@ const AUTOSCROLL_SUPPRESS_MS = 8000;
 const state = {
   windowId: null,
   tabId: null,
+  // 站点标识。字幕管线的返回值形状两个站点一致，所以界面不需要按站点分支；
+  // 但会话语义、笔记与概览的键、时间戳链接都要用到它。
+  platform: "bilibili",
   bvid: null,
   page: 1,
   data: null,
@@ -239,10 +242,15 @@ function describeTranscriptError(errorResult) {
   if (code === "NEED_LOGIN") return "字幕需要登录";
   if (code === BACKGROUND_UNAVAILABLE) return "扩展后台未响应";
   if (code === "NO_SUBTITLE") return "这个视频没有 CC 字幕";
+  if (code === "RATE_LIMITED") return "YouTube 暂时拒绝了请求";
+  if (code === "EMPTY_TRANSCRIPT") return "字幕内容是空的";
+  if (code === "INVALID_VIDEO_ID") return "没有识别到视频 id";
   return "字幕没有加载出来";
 }
 
 function switchTab(tab) {
+  // YouTube 侧本期只有字幕页，其余标签是 hidden 的；键盘/程序化调用也要挡住。
+  if (state.platform === "youtube" && tab !== "transcript") return;
   state.tab = tab;
   for (const button of document.querySelectorAll(".tab")) {
     const active = button.dataset.tab === tab;
@@ -261,8 +269,7 @@ function switchTab(tab) {
 // ============================================================
 
 // 播放页是 /video/BVxxx，合集播放页把 BV 号放在 ?bvid= 里，两种都要认。
-function parseBvid(url) {
-  const text = String(url || "");
+function parseBilibiliUrl(text) {
   if (!text.includes("bilibili.com")) return null;
   // 只认视频页/合集页路径或显式的 ?bvid= 参数：搜索页链接里、甚至任意外站
   // URL 中只要出现 BV 字样就算视频，会让面板加载一个用户根本没在看的东西。
@@ -276,6 +283,20 @@ function parsePage(url) {
   const match = String(url || "").match(/[?&]p=(\d+)/);
   const page = match ? Number(match[1]) : 1;
   return Number.isFinite(page) && page > 0 ? page : 1;
+}
+
+/**
+ * 当前标签页 → { platform, videoId, page }，不是视频页就返回 null。
+ * YouTube 只认 /watch?v= 与 youtu.be 短链；Shorts 与直播不在支持范围。
+ */
+function parseVideoUrl(url) {
+  const text = String(url || "");
+  const bvid = parseBilibiliUrl(text);
+  if (bvid) return { platform: "bilibili", videoId: bvid, page: parsePage(text) };
+
+  const match = text.match(/youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/)
+    || text.match(/youtu\.be\/([A-Za-z0-9_-]{11})/);
+  return match ? { platform: "youtube", videoId: match[1], page: 1 } : null;
 }
 
 let pagePanelHostId = null;
@@ -296,6 +317,17 @@ function isBilibiliPage(value) {
   }
 }
 
+// 笔记、概览、问答、导出目前只接了 B 站：它们要按视频存学习资料、拼 B 站
+// 时间戳链接。YouTube 这一期只做只读阅读，所以这些入口先按站点收起，
+// 而不是让用户点进去收一个「没有识别到 BV 号」。
+function updateTabAvailability(platform) {
+  const youtube = platform === "youtube";
+  for (const button of document.querySelectorAll(".tab")) {
+    button.hidden = youtube && button.dataset.tab !== "transcript";
+  }
+  if (youtube && state.tab !== "transcript") switchTab("transcript");
+}
+
 let tabSyncSequence = 0;
 
 // 跟随宿主标签页：换视频取字幕，B 站非播放页显示引导。
@@ -307,18 +339,19 @@ async function syncWithActiveTab({ force = false } = {}) {
   if (sequence !== tabSyncSequence) return;
   // 新标签页正在建立或 URL 暂不可用时，等待后续 onUpdated 再判断。
   if (!tab?.url) return;
-  if (!isBilibiliPage(tab.url)) return;
-  const bvid = parseBvid(tab.url);
+  const video = parseVideoUrl(tab.url);
 
-  if (!bvid) {
+  if (!video) {
     clearTimeout(rewritePollTimer);
     rewriteSyncVersion += 1;
     state.aiTasks.rewrite = null;
     state.requestedLang = "";
+    state.platform = "bilibili";
     state.bvid = null;
     state.data = null;
     state.analysis = null;
     state.analysisFailures = [];
+    updateTabAvailability(state.platform);
     setView("idle");
     // 笔记页不跟字幕管线走：离开视频页后「本视频」立刻没了参照物，
     // 重读一遍，别让上一个视频的笔记赖在列表里。
@@ -326,8 +359,9 @@ async function syncWithActiveTab({ force = false } = {}) {
     return;
   }
 
-  const page = parsePage(tab.url);
-  const videoChanged = bvid !== state.bvid || page !== state.page;
+  const { platform, videoId, page } = video;
+  const videoChanged =
+    platform !== state.platform || videoId !== state.bvid || page !== state.page;
   if (videoChanged) {
     clearTimeout(rewritePollTimer);
     rewriteSyncVersion += 1;
@@ -336,8 +370,10 @@ async function syncWithActiveTab({ force = false } = {}) {
   if (videoChanged) state.requestedLang = "";
   const unchanged = !videoChanged && state.data;
   state.tabId = tab.id;
-  state.bvid = bvid;
+  state.platform = platform;
+  state.bvid = videoId;
   state.page = page;
+  updateTabAvailability(platform);
   if (unchanged && !force) return;
 
   state.analysis = null;
@@ -378,7 +414,7 @@ function withTimeout(promise, ms, message) {
 }
 
 async function loadTranscript({ force = false, lang = "" } = {}) {
-  const key = `${state.bvid}:${state.page}:${force ? "force" : "normal"}:${lang || "auto"}`;
+  const key = `${state.platform}:${state.bvid}:${state.page}:${force ? "force" : "normal"}:${lang || "auto"}`;
   if (transcriptLoad?.key === key) return transcriptLoad.promise;
   if (transcriptLoad) await transcriptLoad.promise;
 
@@ -387,6 +423,11 @@ async function loadTranscript({ force = false, lang = "" } = {}) {
     // 票对不上就不写界面，旧视频的字幕不会闪一下又换掉。
     const requestedBvid = state.bvid;
     const requestedPage = state.page;
+    const requestedPlatform = state.platform;
+    const stillCurrent = () =>
+      state.bvid === requestedBvid &&
+      state.page === requestedPage &&
+      state.platform === requestedPlatform;
 
     el("loadingTitle").textContent = "正在获取字幕…";
     el("loadingSubtitle").textContent = force ? "已跳过缓存" : "";
@@ -399,7 +440,10 @@ async function loadTranscript({ force = false, lang = "" } = {}) {
         sendToBackground(
           {
             action: "fetchTranscript",
+            platform: requestedPlatform,
+            // 两个站点共用同一个字段位：后台按 platform 决定走哪条管线。
             bvid: requestedBvid,
+            videoId: requestedBvid,
             page: requestedPage,
             forceRefresh: force,
             lang,
@@ -410,12 +454,12 @@ async function loadTranscript({ force = false, lang = "" } = {}) {
         "字幕获取超时，请重试。",
       );
     } catch (error) {
-      if (state.bvid !== requestedBvid || state.page !== requestedPage) return;
+      if (!stillCurrent()) return;
       setView("error", backgroundErrorResult(error));
       return;
     }
 
-    if (state.bvid !== requestedBvid || state.page !== requestedPage) return;
+    if (!stillCurrent()) return;
 
     if (!result?.success) {
       const tracks = Array.isArray(result?.availableTracks) ? result.availableTracks : [];
@@ -870,15 +914,19 @@ function updateTranscriptControls(running) {
   running ||= state.aiTasks.rewrite?.kind;
   const busy = Boolean(running);
 
+  // YouTube 这一期只做只读阅读：顺句与翻译都要按 BV 号写缓存，
+  // 与其让用户点进去收一个「没有识别到 BV 号」，不如先收起这组入口。
+  const readOnly = state.platform !== "bilibili";
+
   const button = el("polishBtn");
-  button.hidden = !state.isChinese;
+  button.hidden = readOnly || !state.isChinese;
   button.disabled = busy;
   button.textContent =
     running === "polish" ? "顺句中" : state.polishMode ? "恢复原文" : "顺句";
-  el("transcriptProcessMenu").hidden = !state.data;
+  el("transcriptProcessMenu").hidden = readOnly || !state.data;
 
   const modes = el("transcriptMode");
-  modes.hidden = !state.data;
+  modes.hidden = readOnly || !state.data;
   for (const node of modes.querySelectorAll(".segmented-btn")) {
     const active = node.dataset.mode === state.transcriptMode;
     node.classList.toggle("active", active);

@@ -49,11 +49,14 @@ test("是一份 MV3 清单", () => {
   );
 });
 
-test("页内面板不依赖原生侧边栏权限，只向 B 站公开入口", () => {
+test("页内面板不依赖原生侧边栏权限，只向视频站公开入口", () => {
   assert.equal(manifest.side_panel?.default_path, undefined);
   assert.ok(exists("sidepanel.html"));
   assert.ok(!manifest.permissions.includes("sidePanel"));
-  assert.deepEqual(manifest.web_accessible_resources, [{ resources: ["sidepanel.html"], matches: ["https://*.bilibili.com/*"] }]);
+  assert.deepEqual(manifest.web_accessible_resources, [{
+    resources: ["sidepanel.html"],
+    matches: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
+  }]);
   assert.ok(readText("scripts/package.sh").includes("  page-panel.js"));
 });
 
@@ -215,20 +218,22 @@ test("HTML 引用的脚本与样式都存在", () => {
   }
 });
 
-test("安装时索要的权限只限 B 站，且全部走 https", () => {
+test("安装时索要的权限只限两个视频站，且全部走 https", () => {
   const hosts = manifest.host_permissions || [];
   assert.ok(hosts.every((host) => host.startsWith("https://")), "不应出现明文 http");
 
   // 字幕 JSON 托管在 hdslb CDN，漏了它字幕就下载不下来。
   assert.ok(hosts.some((host) => host.includes("api.bilibili.com")));
   assert.ok(hosts.some((host) => host.includes("hdslb.com")));
+  // YouTube 侧只碰播放页本身：字幕接口就在 www.youtube.com 上。
+  assert.ok(hosts.includes("https://www.youtube.com/*"));
 
   // AI 服务地址由用户自定义，必须留到运行时申请。
   // 一旦有人图省事把它写进 host_permissions，安装时就会索要全网权限。
   for (const host of hosts) {
     assert.match(
       host,
-      /bilibili\.com|hdslb\.com/,
+      /bilibili\.com|hdslb\.com|www\.youtube\.com/,
       `出现了预期之外的主机权限：${host}`,
     );
   }
@@ -248,7 +253,9 @@ test("自定义 AI 地址走可选权限，任意 http(s) 服务商都能运行�
 });
 
 test("内容脚本只注入播放页，不是整个站点", () => {
-  const matches = (manifest.content_scripts || []).filter(e => e.js.includes("content.js")).flatMap((e) => e.matches);
+  const matches = (manifest.content_scripts || [])
+    .filter((entry) => entry.js.includes("content.js"))
+    .flatMap((entry) => entry.matches);
   assert.ok(matches.length > 0);
   for (const pattern of matches) {
     assert.match(
@@ -257,6 +264,12 @@ test("内容脚本只注入播放页，不是整个站点", () => {
       `内容脚本的匹配范围过宽：${pattern}`,
     );
   }
+
+  // YouTube 只跑播放器桥接脚本，且不注入任何按钮（入口由页内面板提供）。
+  const youtube = (manifest.content_scripts || [])
+    .filter((entry) => entry.js.includes("content-youtube.js"))
+    .flatMap((entry) => entry.matches);
+  assert.deepEqual(youtube, ["https://www.youtube.com/*"]);
 });
 
 test("侧边栏与设置页的存储读写走同一个 storage key", () => {

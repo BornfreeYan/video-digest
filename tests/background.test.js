@@ -153,6 +153,7 @@ function createBackground({
     },
     BILI_SETTINGS: SETTINGS,
     BILI_AI: AI,
+    BILI_SITE_YOUTUBE: require("../lib/sites/youtube.js"),
     BILI_AI_PROVIDER: AI_PROVIDER,
     BILI_AI_TRANSPORT: AI_TRANSPORT,
     BILI_NOTES_SERVICE: NOTES_SERVICE,

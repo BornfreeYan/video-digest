@@ -23,6 +23,8 @@ importScripts(
   "lib/note-db.js",
   "lib/ai-transport.js",
   "lib/notes-service.js",
+  // transcript-service 依赖它取 YouTube 字幕，必须排在前面。
+  "lib/sites/youtube.js",
   "lib/transcript-service.js",
   "lib/analysis-service.js",
   "lib/qa-retrieval.js",
@@ -66,6 +68,7 @@ function aiTaskKey(message) {
 // 字幕管线在 lib/transcript-service.js；缓存读改写助手供概览 / 顺句 / 翻译共用。
 const {
   fetchTranscript: handleFetchTranscript,
+  fetchYoutubeTranscript: handleFetchYoutubeTranscript,
   ensureTranscript,
   updateCache,
   persistable,
@@ -74,6 +77,8 @@ const {
   dataReady: learningDataReady,
   learningRepository,
   getSettings,
+  // service worker 同 realm，但显式传更稳：测试与跨 realm 加载都不必再猜。
+  fetch: (...args) => globalThis.fetch(...args),
   logDebug: debugLog,
   logError: (...args) => console.error(...args),
 });
@@ -296,8 +301,10 @@ function setPagePanelLayout(patch) {
     const version = Number.isSafeInteger(old?.version) ? old.version + 1 : 1;
     const layout = { ...normalizePagePanelLayout(old), ...patch, version };
     await chrome.storage.local.set({ [PAGE_PANEL_LAYOUT_KEY]: layout });
-    const tabs = await new Promise(resolve => chrome.tabs.query({ url: "https://*.bilibili.com/*" }, resolve));
-    await Promise.all(tabs.filter(tab => isBilibiliPage(tab.url)).map(tab =>
+    const tabs = await new Promise(resolve => chrome.tabs.query({
+      url: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
+    }, resolve));
+    await Promise.all(tabs.filter(tab => isPanelHost(tab.url)).map(tab =>
       chrome.tabs.sendMessage(tab.id, { action: "pagePanelLayoutChanged", layout }).catch(() => {}),
     ));
     return { success: true, layout };
@@ -315,11 +322,20 @@ function isBilibiliPage(value) {
   } catch { return false; }
 }
 
+// 页内面板要覆盖两个站点的播放页。宿主校验从浏览器 sender 读 URL、不接受
+// 网页伪造，所以这里放宽到「B 站任意页 + YouTube 播放页」是安全的。
+function isPanelHost(value) {
+  if (isBilibiliPage(value)) return true;
+  return Boolean(BILI_SITE_YOUTUBE.parse(value));
+}
+
 function setPagePanelOpen(open) {
   const operation = pagePanelWrite.then(async () => {
     await chrome.storage.local.set({ [PAGE_PANEL_KEY]: open });
-    const tabs = await new Promise(resolve => chrome.tabs.query({ url: "https://*.bilibili.com/*" }, resolve));
-    await Promise.all(tabs.filter(tab => isBilibiliPage(tab.url)).map(tab =>
+    const tabs = await new Promise(resolve => chrome.tabs.query({
+      url: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
+    }, resolve));
+    await Promise.all(tabs.filter(tab => isPanelHost(tab.url)).map(tab =>
       chrome.tabs.sendMessage(tab.id, { action: "pagePanelStateChanged", open }).catch(() => {}),
     ));
     return { success: true, open };
@@ -329,7 +345,7 @@ function setPagePanelOpen(open) {
 }
 
 async function handleOpenSidePanel(tab) {
-  if (!tab || !isBilibiliPage(tab.url)) return { success: false };
+  if (!tab || !isPanelHost(tab.url)) return { success: false };
   return setPagePanelOpen(true);
 }
 
@@ -371,8 +387,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (["getPagePanelState", "setPagePanelOpen", "getPagePanelHost", "setPagePanelLayout"].includes(message?.action)) {
-    // 只接受 B 站宿主标签页；宿主身份从浏览器 sender 读取，不能由网页伪造。
-    if (!sender.tab || !isBilibiliPage(sender.tab.url)) {
+    // 只接受两个站点的宿主标签页；宿主身份从浏览器 sender 读取，不能由网页伪造。
+    if (!sender.tab || !isPanelHost(sender.tab.url)) {
       sendResponse({ success: false });
       return false;
     }
@@ -483,11 +499,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.action === "fetchTranscript") {
-    handleFetchTranscript(message.bvid, {
-      page: message.page,
-      forceRefresh: message.forceRefresh,
-      lang: message.lang,
-    })
+    // platform 缺省按 B 站处理：老客户端与所有既有消息都不带这个字段。
+    const request = message.platform === "youtube"
+      ? handleFetchYoutubeTranscript(message.videoId || message.bvid, {
+        forceRefresh: message.forceRefresh,
+        lang: message.lang,
+      })
+      : handleFetchTranscript(message.bvid, {
+        page: message.page,
+        forceRefresh: message.forceRefresh,
+        lang: message.lang,
+      });
+    request
       .then(sendResponse)
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true; // 保持消息通道开启以异步回复

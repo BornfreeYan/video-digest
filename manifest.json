@@ -13,7 +13,8 @@
     "https://www.bilibili.com/*",
     "https://api.bilibili.com/*",
     "https://*.hdslb.com/*",
-    "https://*.bilibili.com/*"
+    "https://*.bilibili.com/*",
+    "https://www.youtube.com/*"
   ],
   "optional_host_permissions": [
     "https://*/*",
@@ -53,7 +54,17 @@
     },
     {
       "matches": [
-        "https://*.bilibili.com/*"
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "content-youtube.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.bilibili.com/*",
+        "https://www.youtube.com/*"
       ],
       "js": [
         "page-panel.js"
@@ -67,7 +78,8 @@
         "sidepanel.html"
       ],
       "matches": [
-        "https://*.bilibili.com/*"
+        "https://*.bilibili.com/*",
+        "https://www.youtube.com/*"
       ]
     }
   ]
