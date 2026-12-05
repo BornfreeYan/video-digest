@@ -2542,9 +2542,11 @@ async function exportTranscript() {
   if (!state.data) return;
   // 在等待补充元数据前固定字幕和视频，避免用户切换视频后文件串台。
   const data = state.data, bvid = state.bvid, page = state.page;
+  const youtube = state.platform === "youtube";
   const text = transcriptAsText();
   let info = data.videoInfo || {};
-  if (subtitlePublishDate(info.pubdate) === "未知日期" || typeof info.isUpowerExclusive !== "boolean") {
+  // 充电/普通这类元数据只有 B 站接口有；YouTube 那边直接用手里的信息导出。
+  if (!youtube && (subtitlePublishDate(info.pubdate) === "未知日期" || typeof info.isUpowerExclusive !== "boolean")) {
     try {
       const result = await withTimeout(sendToBackground({ action: "getExportVideoInfo", bvid, page },
         { idempotent: true }), 10000, "视频信息获取超时");
@@ -2556,10 +2558,13 @@ async function exportTranscript() {
   }
   const title = info.title || bvid;
   const owner = info.owner || "未知博主";
-  const category = info.isUpowerExclusive === true ? "充电"
+  const category = youtube ? "YouTube" : info.isUpowerExclusive === true ? "充电"
     : info.isUpowerExclusive === false ? "普通" : "未知类型";
   const filename = `${category}-${sanitizeFilename(owner)}-${subtitlePublishDate(info.pubdate)}-${sanitizeFilename(title)}.txt`;
-  const header = `${title}\n${info.owner || ""}\nhttps://www.bilibili.com/video/${bvid}\n\n`;
+  const videoUrl = youtube
+    ? `https://www.youtube.com/watch?v=${bvid}`
+    : `https://www.bilibili.com/video/${bvid}`;
+  const header = `${title}\n${info.owner || ""}\n${videoUrl}\n\n`;
   downloadText(header + text, filename, "text/plain;charset=utf-8");
 }
 
