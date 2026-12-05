@@ -163,6 +163,7 @@ async function createContext(options = {}) {
       }),
     })),
     BILI_SETTINGS: settings,
+    BILI_AI_SESSION: require("../lib/ai-session.js"),
     BILI_AI_PROVIDER: require("../lib/ai-provider.js"),
   };
   context.globalThis = context;

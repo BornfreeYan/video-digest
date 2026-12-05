@@ -14,6 +14,10 @@ const fields = {
   model: document.getElementById("aiModel"),
   concurrency: document.getElementById("aiConcurrency"),
   timeout: document.getElementById("aiTimeoutSeconds"),
+  sessionMode: document.getElementById("aiSessionMode"),
+  sessionId: document.getElementById("aiSessionId"),
+  sessionIdField: document.getElementById("sessionIdField"),
+  extraHeaders: document.getElementById("aiExtraHeaders"),
   chunkMode: document.getElementById("analysisChunkMode"),
   overlapChars: document.getElementById("analysisOverlapChars"),
   uiFontScale: document.getElementById("uiFontScale"),
@@ -89,6 +93,36 @@ function fillPresets() {
   }
 }
 
+// 会话策略只影响 OpenCode 系网关，但始终显示：藏起来会让用户不知道
+// 那个 400 MissingSessionID 该去哪里改。
+function fillSessionModes() {
+  for (const mode of BILI_SETTINGS.SESSION_MODES_WITH_LABELS) {
+    const option = document.createElement("option");
+    option.value = mode.id;
+    option.textContent = mode.label;
+    fields.sessionMode.appendChild(option);
+  }
+}
+
+// 固定 id 这一栏只在对应策略下才有意义，其余时候收起，少一个要填的空。
+function toggleSessionIdField() {
+  fields.sessionIdField.hidden = fields.sessionMode.value !== BILI_SETTINGS.SESSION_MODES.FIXED;
+}
+
+// 生成一个本地随机 id：网关只要求「稳定且不重复」，不需要任何服务端注册。
+function generateSessionId() {
+  const bytes = new Uint8Array(12);
+  // crypto 在扩展页里一定存在；留个退路只是为了 vm 单测里点击这颗按钮不炸。
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  fields.sessionId.value = `ses_${hex}`;
+  if (fields.sessionMode.value === BILI_SETTINGS.SESSION_MODES.OFF) {
+    fields.sessionMode.value = BILI_SETTINGS.SESSION_MODES.FIXED;
+    toggleSessionIdField();
+  }
+}
+
 const isCustomPreset = () =>
   fields.preset.value === BILI_SETTINGS.CUSTOM_PRESET_ID;
 
@@ -155,6 +189,9 @@ function currentSettings(storedExtras = {}) {
     aiModel: fields.model.value,
     aiConcurrency: fields.concurrency.value,
     aiTimeoutSeconds: fields.timeout.value,
+    aiSessionMode: fields.sessionMode.value,
+    aiSessionId: fields.sessionId.value,
+    aiExtraHeaders: fields.extraHeaders.value,
     analysisChunkMode: fields.chunkMode.value,
     analysisOverlapChars: fields.overlapChars.value,
     uiFontScale: fields.uiFontScale.value,
@@ -256,6 +293,7 @@ function showModelOptions(models) {
 
 async function load() {
   fillPresets();
+  fillSessionModes();
   const stored = await chrome.storage.local.get(BILI_SETTINGS.STORAGE_KEY);
   const settings = BILI_SETTINGS.normalize(stored[BILI_SETTINGS.STORAGE_KEY]);
 
@@ -266,6 +304,10 @@ async function load() {
   fields.model.value = settings.aiModel;
   fields.concurrency.value = settings.aiConcurrency;
   fields.timeout.value = settings.aiTimeoutSeconds;
+  fields.sessionMode.value = settings.aiSessionMode;
+  fields.sessionId.value = settings.aiSessionId;
+  fields.extraHeaders.value = settings.aiExtraHeaders;
+  toggleSessionIdField();
   fields.chunkMode.value = settings.analysisChunkMode;
   fields.overlapChars.value = settings.analysisOverlapChars;
   fields.uiFontScale.value = settings.uiFontScale;
@@ -294,7 +336,16 @@ function describeAiHttpFailure(status, data, settings) {
   ) {
     return BILI_SETTINGS.ollamaOriginHint();
   }
-  return BILI_AI_PROVIDER.parseErrorMessage(data, status);
+  const message = BILI_AI_PROVIDER.parseErrorMessage(data, status);
+  // 这两个错误在网关侧是一句话，对用户却是两件完全不同的事：
+  // 该改设置页的会话策略，还是该去 Console 看订阅。
+  if (status === 400 && /MissingSessionID/i.test(message)) {
+    return "网关要求 x-opencode-session 请求头，这次没带上。请把「会话 id 策略」从「不发送」改回「按视频」或「固定一个 id」。";
+  }
+  if (status === 403 && /subscription required/i.test(message)) {
+    return "这个密钥所在的工作区没有生效中的 OpenCode Go 订阅，或套餐不覆盖该模型。请到 Console 确认，或换成按量计费的密钥。";
+  }
+  return message;
 }
 
 // ============================================================
@@ -349,6 +400,8 @@ async function save() {
   // 越界的数值会被 normalize 夹回范围内，把结果写回表单，避免显示与实际不符。
   fields.concurrency.value = settings.aiConcurrency;
   fields.timeout.value = settings.aiTimeoutSeconds;
+  // 固定 id 可能被 normalize 判非法清空，把结果写回去，别让用户以为存进去了。
+  fields.sessionId.value = settings.aiSessionId;
   fields.chunkMode.value = settings.analysisChunkMode;
   fields.overlapChars.value = settings.analysisOverlapChars;
   fields.uiFontScale.value = settings.uiFontScale;
@@ -449,6 +502,13 @@ async function testConnection() {
       settings,
       messages: [{ role: "user", content: "回复两个字：可用" }],
       maxTokens: 32,
+      // 设置页没有视频上下文，走端点级会话 id——与后台处理一次性请求时一致。
+      // 少了这一步，OpenCode 的网关会回 400 MissingSessionID，用户会以为是密钥问题。
+      sessionId: BILI_AI_SESSION.resolve({
+        mode: settings.aiSessionMode,
+        fixedId: settings.aiSessionId,
+        baseUrl: settings.aiBaseUrl,
+      }),
     });
     const response = await fetchWithTimeout(request.url, {
       method: "POST",
@@ -578,6 +638,8 @@ modelOptions.addEventListener("change", () => {
 document.getElementById("saveBtn").addEventListener("click", save);
 document.getElementById("fetchModelsBtn").addEventListener("click", fetchModels);
 document.getElementById("testBtn").addEventListener("click", testConnection);
+document.getElementById("generateSessionIdBtn").addEventListener("click", generateSessionId);
+fields.sessionMode.addEventListener("change", toggleSessionIdField);
 
 document.getElementById("backupExportBtn").addEventListener("click", exportBackup);
 document.getElementById("backupImportBtn").addEventListener("click", () => {

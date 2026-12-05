@@ -2,13 +2,13 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <title>Digest for Bilibili 设置</title>
+  <title>Video Digest 设置</title>
   <link rel="stylesheet" href="options.css">
   <link rel="stylesheet" href="theme.css">
 </head>
 <body>
   <main class="page">
-    <h1>Digest for Bilibili 设置</h1>
+    <h1>Video Digest 设置</h1>
 
     <section class="card">
       <h2>字幕</h2>
@@ -158,6 +158,40 @@
         </span>
       </label>
 
+      <label class="field">
+        <span class="field-label">会话 id 策略</span>
+        <select id="aiSessionMode"></select>
+        <span class="field-hint">
+          OpenCode 的 Go 与按量计费网关要求每个请求带 <code>x-opencode-session</code>，缺失会直接回 400。
+          「按视频」让同一部视频的请求共用一条会话，网关可以复用提示词前缀缓存；
+          划词解释这类拿不到视频信息的一次性请求会自动退回按地址派生的稳定 id。
+          其它服务商不需要这个头，选「不发送」即可。
+        </span>
+      </label>
+
+      <label class="field" id="sessionIdField" hidden>
+        <span class="field-label">固定会话 id</span>
+        <span class="field-row">
+          <input id="aiSessionId" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="留空则按接口地址派生一个稳定值">
+          <button id="generateSessionIdBtn" class="ghost-btn" type="button">生成</button>
+        </span>
+        <span class="field-hint">
+          全站共用一个值，只在网关对会话数量有配额时才需要。留空不会报错，会按接口地址派生。
+        </span>
+      </label>
+
+      <label class="field">
+        <span class="field-label">自定义请求头（JSON）</span>
+        <textarea id="aiExtraHeaders" rows="3" spellcheck="false"
+                  placeholder='{"x-opencode-session": "ses_abc123"}'></textarea>
+        <span class="field-hint">
+          合并进每次 AI 请求，写在最后的才能覆盖内置项。
+          Authorization、Content-Type、User-Agent、Cookie 等由密钥栏或浏览器负责的请求头不能在这里修改——
+          浏览器本身也不允许扩展改写其中大部分，填了只会静默失效。
+        </span>
+      </label>
+
       <div class="actions">
         <button id="saveBtn" class="primary-btn" type="button">保存并授权</button>
         <button id="testBtn" class="ghost-btn" type="button">测试连接</button>
@@ -199,6 +233,7 @@
   </main>
 
   <script src="settings.js"></script>
+  <script src="lib/ai-session.js"></script>
   <script src="lib/ai-provider.js"></script>
   <script src="options.js"></script>
 </body>

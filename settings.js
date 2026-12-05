@@ -8,6 +8,48 @@ var BILI_SETTINGS = (() => {
     ANTHROPIC: "anthropic",
   });
 
+  // OpenCode 的网关（Go 订阅 / 按量计费）要求每个推理请求都带 x-opencode-session，
+  // 缺了回 400 MissingSessionID。三种策略的区别只在「这个 id 怎么算出来」：
+  // - per-video：按 platform|videoId|page 稳定派生，一部视频的所有请求共用一条会话
+  //   （路由亲和 + 提示词前缀缓存都落在同一处），这是默认值。
+  // - fixed：用户自己填 / 自动生成一个，全站共用，给「网关有会话数配额」的场景兜底。
+  // - off：不发这个头。非 OpenCode 网关，或用户明确不想发。
+  const SESSION_MODES = Object.freeze({
+    PER_VIDEO: "per-video",
+    FIXED: "fixed",
+    OFF: "off",
+  });
+
+  const SESSION_MODES_WITH_LABELS = Object.freeze([
+    Object.freeze({ id: SESSION_MODES.PER_VIDEO, label: "按视频（推荐）" }),
+    Object.freeze({ id: SESSION_MODES.FIXED, label: "固定一个 id" }),
+    Object.freeze({ id: SESSION_MODES.OFF, label: "不发送" }),
+  ]);
+
+  // 自定义请求头的硬边界。写死在这里而不是设置页里，是因为 background 与
+  // 设置页都要按同一套规则判断，两处各写一份就会漂移。
+  const EXTRA_HEADERS_LIMITS = Object.freeze({
+    maxCount: 20,
+    maxNameLength: 64,
+    maxValueLength: 1024,
+    maxTotalLength: 8192,
+  });
+
+  // 这两类都不该由用户设置：
+  // - 前七个是 fetch 的 forbidden header，浏览器会静默丢弃，填了只会让人以为生效了；
+  // - Authorization 由密钥栏统一提供，允许在这里覆盖等于让两处配置打架，
+  //   而且密钥会被写进导出的备份文件里。
+  const FORBIDDEN_HEADERS = Object.freeze([
+    "host",
+    "content-length",
+    "content-type",
+    "cookie",
+    "origin",
+    "referer",
+    "user-agent",
+    "authorization",
+  ]);
+
   // 只预置 protocol 和 baseUrl；model 故意留空——模型名换代很快，
   // 写死等于埋一个过期默认值，设置页有「拉取模型列表」兜底。
   const PRESETS = Object.freeze([
@@ -19,6 +61,24 @@ var BILI_SETTINGS = (() => {
       // 唯一预置模型：本项目已实测验证过。
       model: "deepseek-v4-flash",
       docsUrl: "https://platform.deepseek.com/api_keys",
+    },
+    {
+      // Go 与按量计费的根路径不同（/inference/go 对 /inference），填错直接 404，
+      // 所以两个套餐各给一条预设，别让用户自己去拼。
+      id: "opencode-go",
+      label: "OpenCode Go（订阅套餐）",
+      protocol: PROTOCOLS.OPENAI,
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
+      model: "",
+      docsUrl: "https://opencode.ai/docs/console/go/",
+    },
+    {
+      id: "opencode",
+      label: "OpenCode Console（按量计费）",
+      protocol: PROTOCOLS.OPENAI,
+      baseUrl: "https://opencode.ai/inference/openai/v1",
+      model: "",
+      docsUrl: "https://opencode.ai/console/models",
     },
     {
       id: "openai",
@@ -166,6 +226,12 @@ var BILI_SETTINGS = (() => {
     aiModel: DEFAULT_PRESET.model,
     aiConcurrency: LIMITS.concurrency.default,
     aiTimeoutSeconds: LIMITS.timeoutSeconds.default,
+    // OpenCode 系网关的会话头。空字符串 = 没有固定 id（按端点派生一个稳定的）。
+    aiSessionMode: SESSION_MODES.PER_VIDEO,
+    aiSessionId: "",
+    // 自定义请求头，按用户输入的 JSON 原文存：合法性与取值都在发请求前解析，
+    // 存成对象反而会丢掉用户写的格式，报错时也没法指回原文。
+    aiExtraHeaders: "",
     analysisChunkMode: "auto",
     analysisOverlapChars: LIMITS.analysisOverlapChars.default,
     uiFontScale: LIMITS.uiFontScale.default,
@@ -493,9 +559,97 @@ var BILI_SETTINGS = (() => {
     const { aiBaseUrl, protocol } = normalize(settings);
     const base = validateBaseUrl(aiBaseUrl, protocol);
     if (!base.ok) return null;
-    return protocol === PROTOCOLS.ANTHROPIC
-      ? `${base.url}/v1/models`
-      : `${base.url}/models`;
+    if (protocol !== PROTOCOLS.OPENAI) return `${base.url}/v1/models`;
+
+    // OpenCode 的模型清单挂在网关根下的 /v1/models，不在 OpenAI 兼容前缀里
+    // （官方口径：https://opencode.ai/inference/go/v1/models）。对话端点仍是
+    // /openai/v1/chat/completions——两者不是同一个前缀，不能共用一条拼接规则。
+    const withoutCompatPrefix = base.url.replace(/\/openai\/v1$/, "");
+    if (withoutCompatPrefix !== base.url) return `${withoutCompatPrefix}/v1/models`;
+    return `${base.url}/models`;
+  }
+
+  // OpenCode 系网关：会话头只发给它，未知主机的严格网关收到不认识的
+  // 请求头会直接 400（与 vendorExtras 只对 DeepSeek 生效是同一条理由）。
+  function isOpencodeHost(baseUrl) {
+    try {
+      const host = new URL(String(baseUrl)).hostname.toLowerCase();
+      return host === "opencode.ai" || host.endsWith(".opencode.ai");
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function normalizeSessionId(input) {
+    if (typeof input !== "string") return "";
+    const trimmed = input.trim().slice(0, 128);
+    // 只留可见 ASCII：这个值会进请求头，中文和换行都过不了 HTTP 校验。
+    return /^[A-Za-z0-9._:-]{8,128}$/.test(trimmed) ? trimmed : "";
+  }
+
+  /**
+   * 解析用户填的自定义请求头。返回 { ok, headers } 或 { ok:false, error }，
+   * 错误文案要能直接显示在设置页上——用户看到的是「哪一项、为什么不行」，
+   * 不是一句「JSON 格式错误」。
+   */
+  function parseExtraHeaders(input) {
+    const text = typeof input === "string" ? input : "";
+    if (!text.trim()) return { ok: true, headers: {} };
+    if (text.length > EXTRA_HEADERS_LIMITS.maxTotalLength) {
+      return { ok: false, error: "自定义请求头太长了，请控制在 8 KB 以内。" };
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      return { ok: false, error: `自定义请求头不是合法的 JSON：${error.message}` };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        error: "自定义请求头必须是一个 JSON 对象，例如 {\"x-opencode-session\":\"ses_abc\"}。",
+      };
+    }
+
+    const entries = Object.entries(parsed);
+    if (entries.length > EXTRA_HEADERS_LIMITS.maxCount) {
+      return { ok: false, error: `自定义请求头最多 ${EXTRA_HEADERS_LIMITS.maxCount} 项。` };
+    }
+
+    const headers = {};
+    for (const [rawName, rawValue] of entries) {
+      const name = String(rawName).trim();
+      if (!name) return { ok: false, error: "自定义请求头里有空名称。" };
+      if (name.length > EXTRA_HEADERS_LIMITS.maxNameLength) {
+        return { ok: false, error: `请求头名称「${name}」超长。` };
+      }
+      if (FORBIDDEN_HEADERS.includes(name.toLowerCase())) {
+        return {
+          ok: false,
+          error: `「${name}」不能在这里设置：浏览器禁止扩展改写它，或者它由密钥栏统一提供。`,
+        };
+      }
+      // RFC 7230 的 token 字符集。带空格或中文的名字浏览器也会拒。
+      if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(name)) {
+        return { ok: false, error: `请求头名称「${name}」含非法字符。` };
+      }
+
+      let value;
+      if (typeof rawValue === "string") value = rawValue;
+      else if (typeof rawValue === "number" || typeof rawValue === "boolean") value = String(rawValue);
+      else {
+        return { ok: false, error: `请求头「${name}」的值必须是字符串、数字或布尔值。` };
+      }
+      if (value.length > EXTRA_HEADERS_LIMITS.maxValueLength) {
+        return { ok: false, error: `请求头「${name}」的值超长。` };
+      }
+      if (/[\r\n]/.test(value)) {
+        return { ok: false, error: `请求头「${name}」的值不能包含换行。` };
+      }
+      headers[name] = value;
+    }
+    return { ok: true, headers };
   }
 
   function normalize(input = {}) {
@@ -530,6 +684,16 @@ var BILI_SETTINGS = (() => {
       aiApiKey: typeof source.aiApiKey === "string" ? source.aiApiKey.trim() : "",
       aiBaseUrl: checked.ok ? checked.url : rawBaseUrl,
       aiModel: rawModel.slice(0, 200),
+      // 会话策略只在 OpenCode 系网关上才有意义，但不必强制：用户可能先配好
+      // 策略再换服务商，切换时把设置清掉反而更让人困惑。
+      aiSessionMode: Object.values(SESSION_MODES).includes(source.aiSessionMode)
+        ? source.aiSessionMode
+        : DEFAULTS.aiSessionMode,
+      aiSessionId: normalizeSessionId(source.aiSessionId),
+      aiExtraHeaders:
+        typeof source.aiExtraHeaders === "string"
+          ? source.aiExtraHeaders.trim().slice(0, EXTRA_HEADERS_LIMITS.maxTotalLength)
+          : "",
       aiConcurrency: clampNumber(source.aiConcurrency, LIMITS.concurrency),
       aiTimeoutSeconds: clampNumber(source.aiTimeoutSeconds, LIMITS.timeoutSeconds),
       analysisChunkMode: Object.hasOwn(ANALYSIS_CHUNK_MODES, source.analysisChunkMode)
@@ -575,6 +739,12 @@ var BILI_SETTINGS = (() => {
     if (!base.ok) errors.push(base.error);
     else if (base.warning) warnings.push(base.warning);
     if (!normalized.aiModel) errors.push("请填写模型名称，或点击「拉取模型列表」进行选择。");
+    // 头写错了要在这里拦下来：发到一个严格网关上是 400，报错信息还看不出
+    // 是自己填串了 JSON。
+    const extra = parseExtraHeaders(normalized.aiExtraHeaders);
+    if (!extra.ok) errors.push(extra.error);
+    // 空密钥的自建网关不需要会话头；但选了会话策略却没 id 时不报错——
+    // 固定 id 为空会按端点派生，行为是确定的，不该拦。
     return { ok: errors.length === 0, errors, warnings, settings: normalized };
   }
 
@@ -616,6 +786,10 @@ var BILI_SETTINGS = (() => {
     PROTOCOLS,
     PRESETS,
     CUSTOM_PRESET_ID,
+    SESSION_MODES,
+    SESSION_MODES_WITH_LABELS,
+    EXTRA_HEADERS_LIMITS,
+    FORBIDDEN_HEADERS,
     DEFAULTS,
     LIMITS,
     ANALYSIS_CHUNK_MODES,
@@ -653,6 +827,9 @@ var BILI_SETTINGS = (() => {
     ollamaModelsListCaveat,
     originOf,
     presetById,
+    isOpencodeHost,
+    normalizeSessionId,
+    parseExtraHeaders,
     chatCompletionsUrl,
     modelsUrl,
   };

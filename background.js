@@ -10,6 +10,8 @@ importScripts(
   "lib/transcript.js",
   "lib/ai.js",
   "lib/ai-provider.js",
+  // ai-transport 依赖它算 OpenCode 网关的会话 id，必须排在前面。
+  "lib/ai-session.js",
   "lib/concurrency.js",
   "lib/task-manager.js",
   // 依赖顺序是硬约束：模块顶层的 typeof 守卫在 importScripts 里立即求值，
@@ -1045,6 +1047,8 @@ async function handleSegmentRewrite(
       signal,
       // 顺句和翻译共用这条管线，推理强度按各自的提示词文件查。
       capability: task.promptFile,
+      // 顺句/翻译是按视频跑的长任务，同一条会话能让网关复用提示词前缀。
+      sessionScope: { platform: "bilibili", videoId: bvid, page: pageNumber },
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
