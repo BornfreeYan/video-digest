@@ -8,8 +8,12 @@
   "permissions": [
     "storage",
     "tabs",
-    "scripting"
+    "scripting",
+    "sidePanel"
   ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "host_permissions": [
     "https://www.bilibili.com/*",
     "https://api.bilibili.com/*",

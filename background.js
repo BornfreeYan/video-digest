@@ -593,6 +593,68 @@ async function clearStorageStore(storeName) {
     return { success: false, message: error?.message || "清空失败。" };
   }
 }
+// ============================================================
+// 面板形态：float（页内悬浮）/ split（浏览器侧边栏分屏）
+// ============================================================
+
+const SPLIT_PANEL_PATH = "sidepanel.html?split=1";
+
+function isVideoPageUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    if (url.hostname === "www.youtube.com" || url.hostname === "youtube.com") {
+      return url.pathname === "/watch" || url.pathname.startsWith("/shorts/")
+        || url.pathname.startsWith("/embed/") || url.pathname.startsWith("/live/");
+    }
+    return url.hostname.endsWith("bilibili.com") && /\/video\/|\/list\//.test(url.pathname);
+  } catch (error) {
+    return false;
+  }
+}
+
+async function savePanelMode(mode) {
+  const next = mode === "split" ? "split" : "float";
+  const stored = await chrome.storage.local.get(BILI_SETTINGS.STORAGE_KEY);
+  const settings = BILI_SETTINGS.normalize({
+    ...stored[BILI_SETTINGS.STORAGE_KEY],
+    panelMode: next,
+  });
+  await chrome.storage.local.set({ [BILI_SETTINGS.STORAGE_KEY]: settings });
+  return { success: true, mode: next };
+}
+
+/**
+ * 视频页按「记住的形态」预置侧边栏：
+ * - split：给这个标签页启用分屏面板（用户切换回来时还在）；
+ * - float：关掉该标签页的分屏，避免侧边栏占着位置。
+ * 注意 setOptions 只决定"这个标签页有没有面板"，真正打开仍需用户手势
+ * （chrome.sidePanel.open），所以这里不会凭空弹出一个面板。
+ */
+async function prepareSidePanelForTab(tabId, url) {
+  const sidePanel = globalThis.chrome?.sidePanel;
+  if (!sidePanel?.setOptions || !tabId) return { success: false };
+  const settings = await getSettings();
+  const split = settings.panelMode === "split" && isVideoPageUrl(url);
+  try {
+    await sidePanel.setOptions({
+      tabId,
+      ...(split ? { path: SPLIT_PANEL_PATH } : {}),
+      enabled: split,
+    });
+    return { success: true, split };
+  } catch (error) {
+    return { success: false, message: error?.message || "" };
+  }
+}
+
+try {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.status !== "complete" && !changeInfo.url) return;
+    prepareSidePanelForTab(tabId, tab?.url || "").catch(() => {});
+  });
+} catch (error) {
+  // 测试环境没有 chrome.tabs，忽略。
+}
 // service worker 每次唤醒都对齐一次：升级后名单还在，靠这句自动恢复注入。
 try {
   syncLookupScripts().catch(() => {});
@@ -912,6 +974,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // ============================================================
   // 存储与隐私（PRD §16.2）
   // ============================================================
+
+  if (message?.action === "setPanelMode") {
+    savePanelMode(message.mode)
+      .then(sendResponse)
+      .catch((error) => sendResponse({ success: false, message: error?.message || "" }));
+    return true;
+  }
 
   if (message?.action === "storageStats") {
     storageStats()

@@ -197,6 +197,14 @@
       applyLayout(message.layout);
       return;
     }
+    // 分屏/浮窗切换用：切到分屏时收起浮层，切回浮窗时展开它。
+    // 只改显隐、不销毁 iframe，正在跑的字幕与 AI 任务不会被中断。
+    if (message?.action === "pagePanelSetOpen") {
+      revision++;
+      render(message.open === true);
+      if (message.open === true) show();
+      return;
+    }
     if (message?.action !== "pagePanelStateChanged") return;
     revision++; render(message.open === true);
   });

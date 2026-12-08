@@ -49,10 +49,13 @@ test("是一份 MV3 清单", () => {
   );
 });
 
-test("页内面板不依赖原生侧边栏权限，只向视频站公开入口", () => {
-  assert.equal(manifest.side_panel?.default_path, undefined);
+test("两种面板形态共存：页内浮层 + 原生侧边栏分屏", () => {
+  // v0.5 起同时支持：默认仍是页内浮层（不需要 sidePanel），
+  // 用户主动切分屏时才用原生侧边栏，所以两项都要在。
+  assert.equal(manifest.side_panel?.default_path, "sidepanel.html");
   assert.ok(exists("sidepanel.html"));
-  assert.ok(!manifest.permissions.includes("sidePanel"));
+  assert.ok(manifest.permissions.includes("sidePanel"));
+  assert.ok(manifest.permissions.includes("scripting"));
   assert.deepEqual(manifest.web_accessible_resources, [{
     resources: ["sidepanel.html"],
     matches: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
