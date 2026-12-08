@@ -307,9 +307,11 @@ const SPLIT_PANEL_PATH = "sidepanel.html?split=1";
 
 /** 当前这份文档是哪种形态：分屏文档 / 页内浮层 iframe / 直接打开的调试页。 */
 function panelContext() {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("split") === "1") return "split";
-  if (params.get("embedded") === "1") return "float";
+  // 不用 URLSearchParams：测试用的 vm 上下文里没有这个全局对象，
+  // 而这个小判断在初始化阶段就会被调到。
+  const query = String(window.location?.search || "");
+  if (/[?&]split=1(?:&|$)/.test(query)) return "split";
+  if (/[?&]embedded=1(?:&|$)/.test(query)) return "float";
   return "tab";
 }
 
@@ -346,11 +348,15 @@ async function switchPanelMode() {
       await chrome.sidePanel.setOptions({ tabId: tab.id, path: SPLIT_PANEL_PATH, enabled: true });
       // open() 必须在用户手势里调用：这个点击就在同一个文档里，所以合规。
       await chrome.sidePanel.open({ tabId: tab.id });
-      chrome.tabs.sendMessage(tab.id, { action: "pagePanelSetOpen", open: false }).catch(() => {});
+      // 走后台把「浮层已收起」这个状态落库：只发一帧消息的话状态没变，
+      // 切回标签页时页内面板会自己重新展开，出现两个面板共存。
+      await sendToBackground({ action: "setPagePanelOpen", open: false }, { idempotent: true })
+        .catch(() => {});
     } else {
-      // 先把页内浮层展开，再关分屏：关掉分屏会立刻销毁这份文档，
+      // 先让后台广播「浮层展开」，再关分屏：关掉分屏会立刻销毁这份文档，
       // 顺序反过来的话最后那条消息发不出去，页面上就什么都不剩了。
-      chrome.tabs.sendMessage(tab.id, { action: "pagePanelSetOpen", open: true }).catch(() => {});
+      await sendToBackground({ action: "setPagePanelOpen", open: true }, { idempotent: true })
+        .catch(() => {});
       await chrome.sidePanel.setOptions({ tabId: tab.id, enabled: false });
     }
     syncPanelModeButton(target);
@@ -2844,6 +2850,8 @@ function setupEventListeners() {
   chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     if (changeInfo.url && (pagePanelHostId === null || tabId === pagePanelHostId)) syncWithActiveTab();
   });
+  // 分屏文档同样走上面那条 onActivated：pagePanelHostId 只在页内浮层里非空，
+  // 所以分屏时窗口内切换标签页会自动重同步，不需要另注册一条。
 
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.action === "rewriteBatch" && message.bvid === state.bvid && message.page === state.page

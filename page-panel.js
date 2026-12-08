@@ -197,16 +197,18 @@
       applyLayout(message.layout);
       return;
     }
-    // 分屏/浮窗切换用：切到分屏时收起浮层，切回浮窗时展开它。
-    // 只改显隐、不销毁 iframe，正在跑的字幕与 AI 任务不会被中断。
-    if (message?.action === "pagePanelSetOpen") {
-      revision++;
-      render(message.open === true);
-      if (message.open === true) show();
-      return;
-    }
     if (message?.action !== "pagePanelStateChanged") return;
-    revision++; render(message.open === true);
+    revision++;
+    render(message.open === true);
+    // 重新展开时把后台那份布局再套一遍：分屏期间窗口变窄过，内存里的
+    // bounds 被 constrain 夹小过，直接用会让浮层落在页面中间。
+    if (message.open === true) {
+      chrome.runtime.sendMessage({ action: "getPagePanelState" })
+        .then((result) => {
+          if (result?.success && result.layout) applyLayout(result.layout);
+        })
+        .catch(() => {});
+    }
   });
   async function restore() {
     const ticket = revision;

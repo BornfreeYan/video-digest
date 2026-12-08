@@ -647,6 +647,14 @@ async function prepareSidePanelForTab(tabId, url) {
   }
 }
 
+// 侧边栏的默认状态必须是「关闭」：按标签页开启时，没有单独配置的标签页会
+// 回落到全局设置——全局若开着，切到 DeepSeek Harness 这类标签页也会看到面板。
+try {
+  chrome.sidePanel.setOptions({ enabled: false }).catch(() => {});
+} catch (error) {
+  // 测试环境没有 chrome.sidePanel，忽略。
+}
+
 try {
   chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (changeInfo.status !== "complete" && !changeInfo.url) return;
