@@ -333,3 +333,93 @@ test("词典状态可区分：正常 / 没收录 / 接口挂了", async () => {
   });
   assert.equal(broken.dictState, "error");
 });
+
+// ============================================================
+// 词典兜底链（v0.8）
+// ============================================================
+
+test("suggest 没结果时自动落到 jsonapi，并按 provider 标出来", async () => {
+  const { store } = makeStore();
+  const urls = [];
+  const service = SERVICE.createLookupService({
+    store,
+    getSettings: async () => ({ aiModel: "m" }),
+    requestAiCompletion: async () => ({ text: JSON.stringify({ gloss: "语境义" }) }),
+    loadPromptSection: async (file) => file,
+    logDebug: () => {},
+  });
+
+  const result = await service.lookup({
+    term: "remain curious",
+    sentence: "Keep going.",
+    fetch: async (url) => {
+      urls.push(url);
+      if (url.includes("/suggest")) {
+        return { ok: true, json: async () => ({ data: { entries: [] } }) };
+      }
+      if (url.includes("/jsonapi")) {
+        return {
+          ok: true,
+          json: async () => ({
+            ec: { word: [{ trs: [{ tr: [{ l: { i: ["保持好奇心"] } }] }] }] },
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    },
+  });
+
+  assert.equal(result.dictProvider, "youdao-jsonapi");
+  assert.match(result.dictGloss, /保持好奇心/);
+  assert.ok(urls.some((url) => url.includes("/jsonapi")));
+});
+
+test("有道两个端点都挂了才用 dictionaryapi，并标成英文释义", async () => {
+  const { store } = makeStore();
+  const service = SERVICE.createLookupService({
+    store,
+    getSettings: async () => ({ aiModel: "m" }),
+    requestAiCompletion: async () => ({ text: JSON.stringify({ gloss: "语境义" }) }),
+    loadPromptSection: async (file) => file,
+    logDebug: () => {},
+  });
+
+  const result = await service.lookup({
+    term: "harness",
+    sentence: "A harness.",
+    fetch: async (url) => {
+      if (url.includes("dictionaryapi")) {
+        return {
+          ok: true,
+          json: async () => ([{
+            word: "harness",
+            meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "a set of straps" }] }],
+          }]),
+        };
+      }
+      return { ok: false, status: 503 };
+    },
+  });
+
+  assert.equal(result.dictProvider, "dictionaryapi");
+  assert.match(result.dictGloss, /straps/);
+});
+
+test("三家都拿不到时标 error，而不是伪装成没收录", async () => {
+  const { store } = makeStore();
+  const service = SERVICE.createLookupService({
+    store,
+    getSettings: async () => ({ aiModel: "m" }),
+    requestAiCompletion: async () => ({ text: JSON.stringify({ gloss: "语境义" }) }),
+    loadPromptSection: async (file) => file,
+    logDebug: () => {},
+  });
+
+  const result = await service.lookup({
+    term: "harness",
+    sentence: "句子。",
+    fetch: async () => ({ ok: false, status: 503 }),
+  });
+
+  assert.equal(result.dictState, "error");
+});

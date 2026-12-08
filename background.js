@@ -33,6 +33,7 @@ importScripts(
   // 划词释义：词典适配器与缓存仓库要先加载，lookup-service 顶层的 typeof
   // 守卫在 importScripts 里立即求值。
   "lib/dict-youdao.js",
+  "lib/dict-english.js",
   "lib/lookup-store.js",
   "lib/lookup-service.js",
 );
@@ -935,6 +936,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 requestId,
                 dictGloss: dict.gloss,
                 dictEntries: dict.entries,
+                dictProvider: dict.provider || "",
                 fromCache: dict.fromCache,
               })
               .catch(() => {});

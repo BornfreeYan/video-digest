@@ -314,7 +314,7 @@
     placeAt(button, rect, { above: true });
   }
 
-  function setDict(gloss, entries, state = "") {
+  function setDict(gloss, entries, state = "", provider = "") {
     const section = shadow.querySelector(".vdl-dict");
     const body = section.querySelector(".vdl-body");
     const note = section.querySelector(".vdl-note");
@@ -330,7 +330,10 @@
     }
     body.className = "vdl-body";
     body.textContent = gloss;
-    note.textContent = entries?.length > 1 ? "" : "";
+    // 备用源（有道 jsonapi / dictionaryapi）要说清楚，不然用户以为主词典出错了。
+    note.textContent = provider && provider !== "youdao-suggest"
+      ? (provider === "dictionaryapi" ? "备用源：英文释义" : "备用源")
+      : "";
   }
 
   function setAiState({ text, error, loading, note }) {
@@ -401,8 +404,11 @@
       }
 
       // 部分机型/极端情况下 partial 没到，这里兜底补齐词典段。
-      if (result.dictGloss) setDict(result.dictGloss, result.dictEntries || [], result.dictState);
-      else setDict("", [], result.dictState);
+      if (result.dictGloss) {
+        setDict(result.dictGloss, result.dictEntries || [], result.dictState, result.dictProvider);
+      } else {
+        setDict("", [], result.dictState);
+      }
       shadow.querySelector(".vdl-pos").textContent = result.pos || "";
       if (result.gloss) {
         setAiState({ text: result.gloss, note: result.note || "" });
@@ -426,7 +432,7 @@
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.action !== "lookupPartial") return;
     if (message.requestId && message.requestId !== requestId) return;
-    setDict(message.dictGloss, message.dictEntries || []);
+    setDict(message.dictGloss, message.dictEntries || [], "", message.dictProvider || "");
   });
 
   document.addEventListener("selectionchange", onSelectionChange);
