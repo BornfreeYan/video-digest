@@ -470,3 +470,50 @@ a.primary-btn {
 .lookup-sites .site-remove:hover {
   color: var(--accent);
 }
+/* ============================================================
+   存储与隐私
+   ============================================================ */
+
+.storage-table {
+  width: 100%;
+  margin-top: 14px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.storage-table th,
+.storage-table td {
+  padding: 7px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.storage-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.storage-table td.num {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.storage-table .storage-clear {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.storage-table .storage-clear:hover {
+  color: var(--accent);
+}
+
+.storage-table .storage-clear:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

@@ -314,14 +314,17 @@
     placeAt(button, rect, { above: true });
   }
 
-  function setDict(gloss, entries) {
+  function setDict(gloss, entries, state = "") {
     const section = shadow.querySelector(".vdl-dict");
     const body = section.querySelector(".vdl-body");
     const note = section.querySelector(".vdl-note");
     if (!gloss) {
       body.innerHTML = "";
       body.className = "vdl-body vdl-dim";
-      body.textContent = "词典没有收录这个词";
+      // 「接口挂了」和「没收录」对用户是两件事：前者说明功能降级了。
+      body.textContent = state === "error"
+        ? "词典暂时不可用（只显示 AI 释义）"
+        : "词典没有收录这个词";
       note.textContent = "";
       return;
     }
@@ -398,7 +401,8 @@
       }
 
       // 部分机型/极端情况下 partial 没到，这里兜底补齐词典段。
-      if (result.dictGloss) setDict(result.dictGloss, result.dictEntries || []);
+      if (result.dictGloss) setDict(result.dictGloss, result.dictEntries || [], result.dictState);
+      else setDict("", [], result.dictState);
       shadow.querySelector(".vdl-pos").textContent = result.pos || "";
       if (result.gloss) {
         setAiState({ text: result.gloss, note: result.note || "" });

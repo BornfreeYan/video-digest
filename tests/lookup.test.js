@@ -51,9 +51,12 @@ test("解析 suggest：优先取完全匹配的词条，拼出中文释义", () 
 
 test("词典请求失败或超时都只返回空释义，不抛错", async () => {
   const failing = DICT.lookup("harness", {
-    fetch: async () => ({ ok: false }),
+    fetch: async () => ({ ok: false, status: 503 }),
   });
-  assert.deepEqual(await failing, { gloss: "", entries: [] });
+  const failed = await failing;
+  assert.equal(failed.gloss, "");
+  // 带上 error：调用方要能区分「没收录」与「接口挂了」。
+  assert.match(failed.error, /503/);
 
   const throwing = DICT.lookup("harness", {
     fetch: async () => {
@@ -311,4 +314,22 @@ test("缓存统计能报出条数与粗略体积", async () => {
   assert.equal(stats.count, 2);
   assert.equal(stats.dictCount, 1);
   assert.ok(stats.bytes > 0);
+});
+
+test("词典状态可区分：正常 / 没收录 / 接口挂了", async () => {
+  const { service } = makeService();
+  const ok = await service.lookup({ term: "harness", sentence: "句子。" });
+  assert.equal(ok.dictState, "ok");
+
+  const empty = await makeService({ dictGloss: "" }).service.lookup({
+    term: "harness",
+    sentence: "句子。",
+  });
+  assert.equal(empty.dictState, "empty");
+
+  const broken = await makeService({ dictFails: true }).service.lookup({
+    term: "harness",
+    sentence: "句子。",
+  });
+  assert.equal(broken.dictState, "error");
 });

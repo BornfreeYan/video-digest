@@ -532,6 +532,67 @@ async function lookupPermissionStatus() {
     siteGranted: await check(lookupRequiredOrigins(settings)),
   };
 }
+// ============================================================
+// 存储与隐私：各仓库的条数与体积
+// ============================================================
+
+// 只暴露这五个业务仓库；改动名单时同步改设置页的文案。
+const STORAGE_STORES = Object.freeze({
+  notes: "笔记",
+  learning: "学习资料（概览）",
+  cache: "字幕缓存",
+  qa: "问答历史",
+  lookup: "划词缓存",
+});
+
+function storageDriver(storeName) {
+  return BILI_IDB.createObjectStoreDriver({
+    storeName,
+    indexedDB: globalThis.indexedDB,
+  });
+}
+
+async function storageStats() {
+  const stores = [];
+  for (const [name, label] of Object.entries(STORAGE_STORES)) {
+    let count = 0;
+    let bytes = 0;
+    try {
+      const rows = await storageDriver(name).getAll();
+      count = rows.length;
+      // 估算就够用：这里要回答的是"该不该清"，不是精确计费。
+      for (const row of rows) bytes += JSON.stringify(row).length;
+    } catch (error) {
+      // 仓库还没建出来时按 0 计。
+    }
+    stores.push({ name, label, count, bytes });
+  }
+
+  let settingsBytes = 0;
+  try {
+    const stored = await chrome.storage.local.get(BILI_SETTINGS.STORAGE_KEY);
+    settingsBytes = JSON.stringify(stored || {}).length;
+  } catch (error) {
+    settingsBytes = 0;
+  }
+
+  return { success: true, stores, settingsBytes };
+}
+
+async function clearStorageStore(storeName) {
+  if (!Object.hasOwn(STORAGE_STORES, storeName)) {
+    return { success: false, message: "未知的仓库。" };
+  }
+  try {
+    const driver = storageDriver(storeName);
+    const rows = await driver.getAll();
+    const ids = rows.map((row) => row.id).filter(Boolean);
+    if (ids.length) await driver.write({ remove: ids });
+    return { success: true, removed: ids.length };
+  } catch (error) {
+    return { success: false, message: error?.message || "清空失败。" };
+  }
+}
 // service worker 每次唤醒都对齐一次：升级后名单还在，靠这句自动恢复注入。
 try {
   syncLookupScripts().catch(() => {});
@@ -845,6 +906,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         error: "LOOKUP_FAILED",
         message: error?.message || "查词失败，请重试。",
       }));
+    return true;
+  }
+
+  // ============================================================
+  // 存储与隐私（PRD §16.2）
+  // ============================================================
+
+  if (message?.action === "storageStats") {
+    storageStats()
+      .then(sendResponse)
+      .catch((error) => sendResponse({ success: false, message: error?.message || "" }));
+    return true;
+  }
+
+  if (message?.action === "clearStorageStore") {
+    clearStorageStore(message.store)
+      .then(sendResponse)
+      .catch((error) => sendResponse({ success: false, message: error?.message || "" }));
     return true;
   }
 

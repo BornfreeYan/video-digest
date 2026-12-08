@@ -26,6 +26,10 @@ const fields = {
   lookupAllowField: document.getElementById("lookupAllowField"),
   lookupBlockField: document.getElementById("lookupBlockField"),
   lookupStatus: document.getElementById("lookupStatus"),
+  storageTable: document.getElementById("storageTable"),
+  storageRefreshBtn: document.getElementById("storageRefreshBtn"),
+  storageClearAllBtn: document.getElementById("storageClearAllBtn"),
+  storageBackupBtn: document.getElementById("storageBackupBtn"),
   lookupGrantBtn: document.getElementById("lookupGrantBtn"),
   lookupClearCacheBtn: document.getElementById("lookupClearCacheBtn"),
   sessionMode: document.getElementById("aiSessionMode"),
@@ -139,6 +143,123 @@ async function saveSubtitleScope() {
 }
 
 // ============================================================
+// ============================================================
+// 存储与隐私（PRD §16.2）
+// ============================================================
+
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function renderStorageTable(stores) {
+  fields.storageTable.innerHTML = "";
+  const head = document.createElement("tr");
+  for (const label of ["数据", "条数", "估算体积", ""]) {
+    const cell = document.createElement("th");
+    cell.textContent = label;
+    head.appendChild(cell);
+  }
+  fields.storageTable.appendChild(head);
+
+  for (const store of stores) {
+    const row = document.createElement("tr");
+
+    const name = document.createElement("td");
+    name.textContent = store.label;
+
+    const count = document.createElement("td");
+    count.className = "num";
+    count.textContent = String(store.count || 0);
+
+    const size = document.createElement("td");
+    size.className = "num";
+    size.textContent = formatBytes(store.bytes);
+
+    const action = document.createElement("td");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "storage-clear";
+    button.textContent = "清空";
+    button.disabled = !store.count;
+    button.addEventListener("click", () => clearStorageStore(store));
+    action.appendChild(button);
+
+    row.append(name, count, size, action);
+    fields.storageTable.appendChild(row);
+  }
+
+  const settingsRow = document.createElement("tr");
+  const settingsName = document.createElement("td");
+  settingsName.textContent = "设置与 API Key";
+  const settingsCount = document.createElement("td");
+  settingsCount.className = "num";
+  settingsCount.textContent = "—";
+  const settingsSize = document.createElement("td");
+  settingsSize.className = "num";
+  settingsSize.textContent = formatBytes(settingsBytesCache);
+  const settingsAction = document.createElement("td");
+  settingsAction.textContent = "";
+  settingsRow.append(settingsName, settingsCount, settingsSize, settingsAction);
+  fields.storageTable.appendChild(settingsRow);
+}
+
+let settingsBytesCache = 0;
+
+async function refreshStorage() {
+  try {
+    const result = await chrome.runtime.sendMessage({ action: "storageStats" });
+    if (!result?.success) {
+      showStatus("读取存储统计失败。", { tone: "error" });
+      return;
+    }
+    settingsBytesCache = result.settingsBytes || 0;
+    renderStorageTable(result.stores || []);
+  } catch (error) {
+    showStatus("读取存储统计失败。", { tone: "error" });
+  }
+}
+
+async function clearStorageStore(store) {
+  const confirmed = window.confirm(
+    `确定清空「${store.label}」的全部 ${store.count} 条记录？此操作不可撤销。`,
+  );
+  if (!confirmed) return;
+  const result = await chrome.runtime.sendMessage({
+    action: "clearStorageStore",
+    store: store.name,
+  });
+  if (result?.success) showStatus(`已清空「${store.label}」${result.removed || 0} 条。`);
+  else showStatus(result?.message || "清空失败。", { tone: "error" });
+  await refreshStorage();
+}
+
+async function clearAllStorage() {
+  const result = await chrome.runtime.sendMessage({ action: "storageStats" });
+  const stores = (result?.stores || []).filter((store) => store.count > 0);
+  if (!stores.length) {
+    showStatus("没有需要清空的数据。", { tone: "warn" });
+    return;
+  }
+  const confirmed = window.confirm(
+    `将清空 ${stores.map((store) => store.label).join("、")} 的全部数据（笔记也会没）。\n`
+    + "建议先「导出备份」。确定继续？",
+  );
+  if (!confirmed) return;
+
+  let removed = 0;
+  for (const store of stores) {
+    const one = await chrome.runtime.sendMessage({
+      action: "clearStorageStore",
+      store: store.name,
+    });
+    if (one?.success) removed += one.removed || 0;
+  }
+  showStatus(`已清空 ${removed} 条记录。`);
+  await refreshStorage();
+}
 // ============================================================
 // 划词释义（PRD §15）
 // ============================================================
@@ -537,6 +658,7 @@ async function load() {
   lookupBlockedSites = [...settings.lookupBlockedSites];
   renderLookupSites();
   refreshLookupStatus();
+  refreshStorage();
   toggleSessionIdField();
   fields.chunkMode.value = settings.analysisChunkMode;
   fields.overlapChars.value = settings.analysisOverlapChars;
@@ -889,6 +1011,9 @@ for (const [input, list] of [
   });
 }
 fields.lookupGrantBtn.addEventListener("click", grantLookupPermissions);
+fields.storageRefreshBtn.addEventListener("click", refreshStorage);
+fields.storageClearAllBtn.addEventListener("click", clearAllStorage);
+fields.storageBackupBtn.addEventListener("click", exportBackup);
 fields.lookupClearCacheBtn.addEventListener("click", clearLookupCache);
 
 document.getElementById("backupExportBtn").addEventListener("click", exportBackup);

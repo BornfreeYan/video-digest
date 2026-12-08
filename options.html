@@ -82,6 +82,30 @@
       </div>
     </section>
 <section class="card">
+    <section class="card">
+      <h2>存储与隐私</h2>
+      <p class="hint">
+        笔记、学习资料、字幕缓存、问答历史都存在扩展自己的 IndexedDB（库名
+        <code>bili-digest</code>），不经过任何服务器；设置与 API Key 存在
+        <code>chrome.storage.local</code>，与笔记完全分开。
+        <strong>卸载扩展等于删除以上全部数据</strong>，要长期保留请先导出备份。
+      </p>
+
+      <table class="storage-table" id="storageTable"></table>
+
+      <div class="lookup-site-row">
+        <button id="storageRefreshBtn" type="button" class="ghost-btn">刷新统计</button>
+        <button id="storageClearAllBtn" type="button" class="ghost-btn">清空全部业务数据</button>
+        <button id="storageBackupBtn" type="button" class="ghost-btn">导出备份</button>
+      </div>
+
+      <p class="field-hint">
+        保留规则：字幕缓存 30 天且最多 20 条；划词缓存里词典释义 365 天、语境义 90 天，
+        合计上限 3000 条；笔记、学习资料与问答历史不会自动过期。
+        备份文件包含笔记、学习资料与自定义提示词，<strong>不包含</strong> API Key、
+        字幕缓存、问答历史与划词缓存。
+      </p>
+    </section>
       <h2>外观</h2>
       <p class="hint">
         本节设置仅作用于当前设备的侧边栏与本页面，修改后立即生效，无需执行「保存并授权」。

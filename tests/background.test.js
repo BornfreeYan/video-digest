@@ -1459,3 +1459,26 @@ test("YouTube 的 AI 翻译兜底借页面身份取字幕，不报 INVALID_BVID"
     "YouTube 侧的字幕请求必须走内容脚本通道",
   );
 });
+
+test("存储统计列出五个业务仓库，并可单独清空", async () => {
+  const ctx = createBackground({ ...QA_FIXTURE });
+
+  const stats = await ctx.send({ action: "storageStats" });
+  assert.equal(stats.success, true);
+  // 跨 vm 的数组原型不同，deepEqual 会按引用比较，这里用字符串比。
+  assert.equal(
+    stats.stores.map((store) => store.name).sort().join(","),
+    "cache,learning,lookup,notes,qa",
+  );
+  for (const store of stats.stores) {
+    assert.equal(typeof store.label, "string");
+    assert.equal(typeof store.count, "number");
+  }
+
+  const cleared = await ctx.send({ action: "clearStorageStore", store: "qa" });
+  assert.equal(cleared.success, true);
+
+  // 未知仓库要挡住，避免设置页被改参数时误删别的东西。
+  const denied = await ctx.send({ action: "clearStorageStore", store: "__proto__" });
+  assert.equal(denied.success, false);
+});
