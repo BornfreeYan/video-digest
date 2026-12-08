@@ -269,10 +269,20 @@
 
   function onSelectionChange() {
     const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || !selection.rangeCount) {
+    const collapsed = !selection || selection.isCollapsed || !selection.rangeCount;
+
+    if (popover?.dataset.open === "1") {
+      // 结果卡片开着的时候，选区变化不该关掉它：
+      //   · 点了「解释」之后我们会主动清空选区，那次 selectionchange 必须忽略，
+      //     否则卡片刚打开就被自己关掉——表现就是"白板闪一下就没了"；
+      //   · 但用户重新选了别处的文字，就关掉卡片，准备下一次查询。
+      if (collapsed) return;
+      hideAll();
+    } else if (collapsed) {
       hideAll();
       return;
     }
+
     const text = String(selection.toString() || "").replace(/\s+/g, " ").trim();
     if (
       !text
@@ -423,7 +433,15 @@
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") hideAll();
   });
-  window.addEventListener("scroll", hideAll, { passive: true, capture: true });
+  // 滚动只让「解释」按钮失效（它贴着的选区已经移走了）；结果卡片是固定在
+  // 视口里的，滚动时不该跟着消失，否则读到一半往回滚就丢了。
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (popover?.dataset.open !== "1") button.style.display = "none";
+    },
+    { passive: true, capture: true },
+  );
 
   console.info("[Video Digest] 划词已就绪：", location.host);
 })();
