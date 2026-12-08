@@ -282,9 +282,12 @@ var BILI_SETTINGS = (() => {
     // 只在白名单内的语言里选轨；不在范围内就报错，而不是退回列表第一条
     // （那条路会挑中观众投稿的冷门语种）。
     subtitleLangScope: SUBTITLE_SCOPES.ZH_EN,
-    // 划词释义（PRD §15）：默认关闭，站点名单默认空——不开启就彻底静默。
+    // 划词释义（PRD §15）：默认关闭，先静默，等用户明确开启。
     lookupEnabled: false,
+    // 范围模式：all = 全站开启（用黑名单排除个别站点）；allowlist = 只在这些站点开启。
+    lookupScope: "all",
     lookupSites: Object.freeze([]),
+    lookupBlockedSites: Object.freeze([]),
   });
 
   const LANG_CODE_PATTERN = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$/;
@@ -353,6 +356,12 @@ var BILI_SETTINGS = (() => {
     if (!Number.isFinite(number)) return fallback;
     return Math.min(max, Math.max(min, number));
   }
+
+  // 划词的范围模式：默认全站开启，靠黑名单排除；白名单模式留给"只在少数站用"的人。
+  const LOOKUP_SCOPES = Object.freeze({
+    ALL: "all",
+    ALLOWLIST: "allowlist",
+  });
 
   const SUBTITLE_SCOPE_IDS = Object.freeze(SUBTITLE_SCOPE_OPTIONS.map((item) => item.id));
 
@@ -793,7 +802,11 @@ var BILI_SETTINGS = (() => {
       subtitleLangPreference: normalizeLangPreference(source.subtitleLangPreference),
       subtitleLangScope: normalizeSubtitleScope(source.subtitleLangScope),
       lookupEnabled: source.lookupEnabled === true,
+      lookupScope: source.lookupScope === LOOKUP_SCOPES.ALLOWLIST
+        ? LOOKUP_SCOPES.ALLOWLIST
+        : LOOKUP_SCOPES.ALL,
       lookupSites: normalizeLookupSites(source.lookupSites),
+      lookupBlockedSites: normalizeLookupSites(source.lookupBlockedSites),
     };
   }
 
@@ -908,6 +921,7 @@ var BILI_SETTINGS = (() => {
     subtitleScopeAllowed,
     normalizeLookupSites,
     normalizeLookupOrigin,
+    LOOKUP_SCOPES,
     languageInScope,
     EXTRA_HEADERS_LIMITS,
     FORBIDDEN_HEADERS,

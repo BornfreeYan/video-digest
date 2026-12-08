@@ -1,14 +1,15 @@
 /**
  * 划词释义：页面侧的浮层与触发判定（PRD §15）。
  *
- * 只在用户显式开启的站点上注入（见 background.js 的 syncLookupScripts）。
+ * 只在用户开启划词的站点上注入（见 background.js 的 syncLookupScripts）。
+ *
  * 三条硬规则：
  *   1. 选中只浮一个小按钮，**不自动查询**——写代码时手滑选中不该产生任何请求；
  *   2. 输入框、可编辑区、代码编辑器里的选区一律不响应；
  *   3. 选区超过 60 字符或含换行不响应（那是"选段"，不是"查词"）。
  *
- * 与 sidepanel 的划词解释共用一套外观语言，但这里必须住在 Shadow DOM 里：
- * 页面自己的 CSS 会污染浮层样式，反之我们的样式也可能改坏页面。
+ * 两段式渲染：词典（< 1s）先出现并保留，AI 的语境义随后追加在下面。
+ * 词典段先到就先画，绝不等 AI——这是感知延迟的关键。
  */
 (() => {
   if (window.__videoDigestLookupInstalled) return;
@@ -50,12 +51,14 @@
   let popover = null;
   let pendingTerm = "";
   let pendingContext = null;
+  let requestId = "";
+  let userPositioned = false;
+  let dragging = null;
 
   function ensureHost() {
     if (host?.isConnected) return;
     host = document.createElement("div");
     host.id = HOST_ID;
-    // 宿主本身不占布局：所有定位都落在浮层自己身上。
     host.style.cssText = "all:initial;position:fixed;z-index:2147483000;inset:0;pointer-events:none;";
     shadow = host.attachShadow({ mode: "closed" });
     shadow.innerHTML = `
@@ -72,38 +75,62 @@
         .vdl-btn:hover { background: #c96442; transform: scale(1.05); }
         .vdl-card {
           position: fixed; pointer-events: auto; display: none;
-          width: min(340px, calc(100vw - 24px));
-          padding: 12px 14px; border-radius: 12px;
+          width: min(360px, calc(100vw - 24px));
+          max-height: min(60vh, 420px); overflow: auto;
+          padding: 0; border-radius: 12px;
           background: #fdfcfa; color: #26241f;
           border: 1px solid #e7e3d7;
           box-shadow: 0 18px 44px rgba(38, 36, 31, 0.18);
           font-size: 13px; line-height: 1.6;
         }
         .vdl-card[data-open="1"] { display: block; }
-        .vdl-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; }
+        .vdl-head {
+          display: flex; align-items: baseline; gap: 6px;
+          padding: 10px 12px 8px; cursor: grab; user-select: none;
+          border-bottom: 1px solid #efece3;
+        }
+        .vdl-head.dragging { cursor: grabbing; }
         .vdl-term { font-weight: 700; font-size: 14px; color: #1f1d1a; }
         .vdl-pos { font-size: 11px; color: #8a8377; }
-        .vdl-body { white-space: pre-wrap; word-break: break-word; }
-        .vdl-note { margin-top: 6px; font-size: 12px; color: #6b655c; }
-        .vdl-foot {
-          margin-top: 10px; padding-top: 8px; border-top: 1px solid #efece3;
-          display: flex; align-items: center; justify-content: space-between;
-          font-size: 11px; color: #8a8377;
-        }
         .vdl-close {
-          border: none; background: none; color: #8a8377; cursor: pointer;
-          font-size: 11px; padding: 0;
+          margin-left: auto; border: none; background: none; color: #8a8377;
+          cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px;
         }
         .vdl-close:hover { color: #c96442; }
-        .vdl-dim { color: #8a8377; }
+        .vdl-section { padding: 8px 12px; }
+        .vdl-sectional + .vdl-section { border-top: 1px dashed #efece3; }
+        .vdl-body { white-space: pre-wrap; word-break: break-word; }
+        .vdl-dict .vdl-body { color: #26241f; }
+        .vdl-ai { color: #3d3a33; }
+        .vdl-note { margin-top: 4px; font-size: 12px; color: #6b655c; }
+        .vdl-dim { color: #9a938a; }
         .vdl-error { color: #b4552f; }
+        .vdl-foot {
+          padding: 6px 12px 9px; display: flex; align-items: center;
+          justify-content: space-between; font-size: 11px; color: #8a8377;
+        }
+        .vdl-spinner {
+          display: inline-block; width: 10px; height: 10px; margin-right: 6px;
+          border: 1.5px solid #d8d2c6; border-top-color: #d97757; border-radius: 50%;
+          vertical-align: -1px; animation: vdl-spin 700ms linear infinite;
+        }
+        @keyframes vdl-spin { to { transform: rotate(360deg); } }
       </style>
       <button class="vdl-btn" type="button">解释</button>
       <div class="vdl-card" role="dialog" aria-live="polite">
-        <div class="vdl-head"><span class="vdl-term"></span><span class="vdl-pos"></span></div>
-        <div class="vdl-body"></div>
-        <div class="vdl-note"></div>
-        <div class="vdl-foot"><span class="vdl-source"></span><button class="vdl-close" type="button">关闭</button></div>
+        <div class="vdl-head">
+          <span class="vdl-term"></span><span class="vdl-pos"></span>
+          <button class="vdl-close" type="button" title="关闭">×</button>
+        </div>
+        <div class="vdl-section vdl-dict">
+          <div class="vdl-body"></div>
+          <div class="vdl-note"></div>
+        </div>
+        <div class="vdl-section vdl-ai">
+          <div class="vdl-body"><span class="vdl-spinner"></span><span class="vdl-ai-text">正在结合上下文…</span></div>
+          <div class="vdl-note"></div>
+        </div>
+        <div class="vdl-foot"><span class="vdl-source"></span></div>
       </div>
     `;
     document.documentElement.appendChild(host);
@@ -112,13 +139,13 @@
     button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", runLookup);
     shadow.querySelector(".vdl-close").addEventListener("click", hideAll);
+    setupDrag();
   }
 
   function textOf(node) {
     return String(node?.textContent || "").replace(/\s+/g, " ").trim();
   }
 
-  /** 选区所在的那个块级元素：句子与上下文都从这里取。 */
   function blockOf(node) {
     let element = node?.nodeType === 3 ? node.parentElement : node;
     while (element && element !== document.body) {
@@ -128,7 +155,6 @@
     return document.body;
   }
 
-  /** 选区在块文本里的起点偏移：用 Range 量一遍，比字符串查找可靠。 */
   function offsetInBlock(block, range) {
     try {
       const probe = document.createRange();
@@ -141,14 +167,13 @@
   }
 
   function splitSentences(text) {
-    // 英文按 . ! ? 切，中文按 。！？ 切；保留分隔符不参与后续匹配。
     return String(text || "")
       .split(/(?<=[.!?。！？])\s+|\n+/)
       .map((item) => item.trim())
       .filter(Boolean);
   }
 
-  /** 取选区所在的那一句 + 前一句。取不到就退化成整块的前 300 字。 */
+  /** 取选区所在的那一句 + 前一句；取不到就退化成整块前 300 字。 */
   function contextOf(block, range) {
     const text = textOf(block);
     if (!text) return { sentence: "", previous: "" };
@@ -175,21 +200,62 @@
     const node = range.startContainer;
     const element = node?.nodeType === 3 ? node.parentElement : node;
     if (!element?.closest) return true;
-    if (element.closest(BLOCKED_SELECTOR)) return true;
-    return false;
+    return Boolean(element.closest(BLOCKED_SELECTOR));
   }
 
-  function placeAt(element, rect, { above = true, margin = 8 } = {}) {
+  function clampIntoView(position, size, limit) {
+    return Math.min(Math.max(position, 8), Math.max(8, limit - size - 8));
+  }
+
+  function placeAt(element, rect, { above = true } = {}) {
     const width = element.offsetWidth;
     const height = element.offsetHeight;
-    const left = Math.min(
-      Math.max(rect.left + rect.width / 2 - width / 2, margin),
-      window.innerWidth - width - margin,
-    );
-    let top = above ? rect.top - height - 6 : rect.bottom + 6;
-    top = Math.min(Math.max(top, margin), window.innerHeight - height - margin);
-    element.style.left = `${left}px`;
-    element.style.top = `${top}px`;
+    element.style.left = `${clampIntoView(
+      rect.left + rect.width / 2 - width / 2,
+      width,
+      window.innerWidth,
+    )}px`;
+    element.style.top = `${clampIntoView(
+      above ? rect.top - height - 6 : rect.bottom + 6,
+      height,
+      window.innerHeight,
+    )}px`;
+  }
+
+  /** 标题栏拖动：抓在手上就能挪，位置在本页内保留（换页重新贴选区）。 */
+  function setupDrag() {
+    const head = shadow.querySelector(".vdl-head");
+    head.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      if (event.target.closest(".vdl-close")) return;
+      const rect = popover.getBoundingClientRect();
+      dragging = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      head.classList.add("dragging");
+      head.setPointerCapture?.(event.pointerId);
+      event.preventDefault();
+    });
+    head.addEventListener("pointermove", (event) => {
+      if (!dragging) return;
+      popover.style.left = `${clampIntoView(
+        event.clientX - dragging.x,
+        popover.offsetWidth,
+        window.innerWidth,
+      )}px`;
+      popover.style.top = `${clampIntoView(
+        event.clientY - dragging.y,
+        popover.offsetHeight,
+        window.innerHeight,
+      )}px`;
+      userPositioned = true;
+    });
+    const stop = (event) => {
+      if (!dragging) return;
+      dragging = null;
+      head.classList.remove("dragging");
+      head.releasePointerCapture?.(event.pointerId);
+    };
+    head.addEventListener("pointerup", stop);
+    head.addEventListener("pointercancel", stop);
   }
 
   function hideAll() {
@@ -198,6 +264,7 @@
     popover.dataset.open = "0";
     pendingTerm = "";
     pendingContext = null;
+    requestId = "";
   }
 
   function onSelectionChange() {
@@ -207,7 +274,11 @@
       return;
     }
     const text = String(selection.toString() || "").replace(/\s+/g, " ").trim();
-    if (!text || text.length > MAX_TERM || /[\r\n]/.test(selection.toString().trim().slice(0, MAX_SELECTION))) {
+    if (
+      !text
+      || text.length > MAX_TERM
+      || /[\r\n]/.test(selection.toString().trim().slice(0, MAX_SELECTION))
+    ) {
       hideAll();
       return;
     }
@@ -222,8 +293,7 @@
     if (popover.dataset.open === "1") return;
 
     pendingTerm = text;
-    const block = blockOf(range.startContainer);
-    pendingContext = { block, range: range.cloneRange() };
+    pendingContext = { block: blockOf(range.startContainer), range: range.cloneRange() };
 
     const rect = range.getBoundingClientRect();
     if (!rect || (!rect.width && !rect.height)) {
@@ -234,22 +304,52 @@
     placeAt(button, rect, { above: true });
   }
 
-  function showCard({ term, gloss, pos, note, source, error }) {
+  function setDict(gloss, entries) {
+    const section = shadow.querySelector(".vdl-dict");
+    const body = section.querySelector(".vdl-body");
+    const note = section.querySelector(".vdl-note");
+    if (!gloss) {
+      body.innerHTML = "";
+      body.className = "vdl-body vdl-dim";
+      body.textContent = "词典没有收录这个词";
+      note.textContent = "";
+      return;
+    }
+    body.className = "vdl-body";
+    body.textContent = gloss;
+    note.textContent = entries?.length > 1 ? "" : "";
+  }
+
+  function setAiState({ text, error, loading, note }) {
+    const section = shadow.querySelector(".vdl-ai");
+    const body = section.querySelector(".vdl-body");
+    const noteEl = section.querySelector(".vdl-note");
+    if (loading) {
+      body.innerHTML = '<span class="vdl-spinner"></span><span class="vdl-ai-text">正在结合上下文…</span>';
+      body.className = "vdl-body";
+      noteEl.textContent = "";
+      return;
+    }
+    body.className = error ? "vdl-body vdl-error" : "vdl-body";
+    body.textContent = text || "";
+    noteEl.textContent = note || "";
+  }
+
+  function openCard(term) {
     ensureHost();
     button.style.display = "none";
     const rect = pendingContext?.range?.getBoundingClientRect();
     popover.dataset.open = "1";
     shadow.querySelector(".vdl-term").textContent = term;
-    shadow.querySelector(".vdl-pos").textContent = pos || "";
-    const body = shadow.querySelector(".vdl-body");
-    body.textContent = gloss || "";
-    body.className = error ? "vdl-body vdl-error" : "vdl-body";
-    shadow.querySelector(".vdl-note").textContent = note || "";
-    shadow.querySelector(".vdl-source").textContent = source || "";
-    // 先量尺寸再定位：宽度依赖内容，量完才知道放不放得下。
-    requestAnimationFrame(() => {
-      if (rect) placeAt(popover, rect, { above: true });
-    });
+    shadow.querySelector(".vdl-pos").textContent = "";
+    setDict("", []);
+    setAiState({ loading: true });
+    shadow.querySelector(".vdl-source").textContent = "";
+    if (!userPositioned && rect) {
+      requestAnimationFrame(() => {
+        if (!userPositioned) placeAt(popover, rect, { above: true });
+      });
+    }
   }
 
   async function runLookup() {
@@ -260,52 +360,70 @@
       ? contextOf(context.block, context.range)
       : { sentence: "", previous: "" };
 
-    button.style.display = "none";
-    showCard({ term, gloss: "查询中…", source: "" });
+    window.getSelection()?.removeAllRanges();
+    requestId = `lq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const current = requestId;
+    openCard(term);
 
     try {
       const result = await chrome.runtime.sendMessage({
         action: "lookupWord",
+        requestId: current,
         term,
         sentence,
         previousSentence: previous,
         pageTitle: document.title || "",
         sourceHost: location.host || "",
       });
+      if (current !== requestId) return;
+
       if (!result?.success) {
-        showCard({
-          term,
-          gloss: result?.message || "查词失败，请重试。",
-          error: true,
-          source: "失败",
-        });
+        if (!shadow.querySelector(".vdl-dict .vdl-body").textContent
+          || shadow.querySelector(".vdl-dict .vdl-body").classList.contains("vdl-dim")) {
+          setDict("", []);
+        }
+        setAiState({ text: result?.message || "查词失败，请重试。", error: true });
+        shadow.querySelector(".vdl-source").textContent = "失败";
         return;
       }
-      showCard({
-        term: result.term || term,
-        gloss: result.gloss || "",
-        pos: result.pos || "",
-        note: result.note || "",
-        source: [
-          result.fromCache ? "缓存" : "",
-          result.sources?.includes("dict") ? "词典" : "",
-          result.sources?.includes("ai") ? "AI" : "",
-        ].filter(Boolean).join(" · "),
-      });
+
+      // 部分机型/极端情况下 partial 没到，这里兜底补齐词典段。
+      if (result.dictGloss) setDict(result.dictGloss, result.dictEntries || []);
+      shadow.querySelector(".vdl-pos").textContent = result.pos || "";
+      if (result.gloss) {
+        setAiState({ text: result.gloss, note: result.note || "" });
+      } else if (result.degraded) {
+        setAiState({ text: result.message || "AI 暂时不可用。", error: false });
+      }
+      shadow.querySelector(".vdl-source").textContent = [
+        result.fromCache ? "缓存" : "",
+        result.sources?.includes("dict") ? "词典" : "",
+        result.sources?.includes("ai") ? "AI" : "",
+      ].filter(Boolean).join(" · ");
     } catch (error) {
-      showCard({ term, gloss: "扩展暂时没有响应，请刷新页面再试。", error: true, source: "失败" });
+      if (current !== requestId) return;
+      setAiState({ text: "扩展暂时没有响应，请刷新页面再试。", error: true });
     }
   }
 
   ensureHost();
+
+  // 词典段先到就先画，不等 AI 那条消息。
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.action !== "lookupPartial") return;
+    if (message.requestId && message.requestId !== requestId) return;
+    setDict(message.dictGloss, message.dictEntries || []);
+  });
+
   document.addEventListener("selectionchange", onSelectionChange);
   document.addEventListener("mousedown", (event) => {
     if (host?.contains(event.target)) return;
-    // 点空白处收起；点选区内部不算（用户可能正要按按钮）。
-    if (!event.target.closest?.(`#${HOST_ID}`)) hideAll();
+    hideAll();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") hideAll();
   });
   window.addEventListener("scroll", hideAll, { passive: true, capture: true });
+
+  console.info("[Video Digest] 划词已就绪：", location.host);
 })();

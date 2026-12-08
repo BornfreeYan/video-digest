@@ -32,8 +32,8 @@
       <h2>划词释义</h2>
       <p class="hint">
         在网页正文里选中一个英文词，浮出「解释」按钮，<strong>点它才查</strong>：
-        词典给一个底，AI 结合上下文回答「这个词在这里是什么意思」。
-        默认关闭，且只在你列出的站点生效——不开启就彻底静默。
+        词典释义先出现（一般 1 秒内），AI 的语境义随后追加在下面。
+        <strong>默认关闭</strong>；开启后建议用「全站开启 + 黑名单」，读到哪算哪，不用逐个添加站点。
       </p>
 
       <label class="field checkbox-field">
@@ -41,21 +41,47 @@
         <span class="field-label">启用划词释义</span>
       </label>
 
-      <div class="field">
+      <label class="field">
+        <span class="field-label">生效范围</span>
+        <select id="lookupScope">
+          <option value="all">全站开启，只在黑名单里的站点关闭</option>
+          <option value="allowlist">只在下面列出的站点开启</option>
+        </select>
+        <span class="field-hint">
+          全站开启第一次需要授权「在所有网站上读取数据」，和常见查词扩展一样。
+          输入框、可编辑区、代码块里的选中永远不会触发。
+        </span>
+      </label>
+
+      <div class="field" id="lookupAllowField" hidden>
         <span class="field-label">允许划词的站点</span>
         <div class="lookup-site-row">
           <input id="lookupSiteInput" type="text" placeholder="example.com" spellcheck="false">
           <button id="lookupSiteAdd" type="button" class="ghost-btn">添加</button>
         </div>
         <ul id="lookupSites" class="lookup-sites"></ul>
-        <span class="field-hint">
-          添加时会单独申请该站点的访问权限；移除站点或关闭总开关后，扩展在那个页面上不再注入任何脚本。
-          输入框、可编辑区与代码块里的选中不会触发。
-        </span>
+      </div>
+
+      <div class="field" id="lookupBlockField">
+        <span class="field-label">不启用划词的站点（黑名单）</span>
+        <div class="lookup-site-row">
+          <input id="lookupBlockInput" type="text" placeholder="example.com" spellcheck="false">
+          <button id="lookupBlockAdd" type="button" class="ghost-btn">添加</button>
+        </div>
+        <ul id="lookupBlockedSites" class="lookup-sites"></ul>
+        <span class="field-hint">写作工具、公司后台这类地方加进来，选中就不会弹按钮。</span>
+      </div>
+
+      <div class="field">
+        <span class="field-label">权限与缓存</span>
+        <p class="field-hint" id="lookupStatus">—</p>
+        <div class="lookup-site-row">
+          <button id="lookupGrantBtn" type="button" class="ghost-btn">授予所需权限</button>
+          <button id="lookupClearCacheBtn" type="button" class="ghost-btn">清空划词缓存</button>
+        </div>
       </div>
     </section>
-
-    <section class="card">
+<section class="card">
       <h2>外观</h2>
       <p class="hint">
         本节设置仅作用于当前设备的侧边栏与本页面，修改后立即生效，无需执行「保存并授权」。

@@ -16,9 +16,18 @@ const fields = {
   timeout: document.getElementById("aiTimeoutSeconds"),
   subtitleLangScope: document.getElementById("subtitleLangScope"),
   lookupEnabled: document.getElementById("lookupEnabled"),
+  lookupScope: document.getElementById("lookupScope"),
   lookupSiteInput: document.getElementById("lookupSiteInput"),
   lookupSiteAdd: document.getElementById("lookupSiteAdd"),
   lookupSites: document.getElementById("lookupSites"),
+  lookupBlockInput: document.getElementById("lookupBlockInput"),
+  lookupBlockAdd: document.getElementById("lookupBlockAdd"),
+  lookupBlockedSites: document.getElementById("lookupBlockedSites"),
+  lookupAllowField: document.getElementById("lookupAllowField"),
+  lookupBlockField: document.getElementById("lookupBlockField"),
+  lookupStatus: document.getElementById("lookupStatus"),
+  lookupGrantBtn: document.getElementById("lookupGrantBtn"),
+  lookupClearCacheBtn: document.getElementById("lookupClearCacheBtn"),
   sessionMode: document.getElementById("aiSessionMode"),
   sessionId: document.getElementById("aiSessionId"),
   sessionIdField: document.getElementById("sessionIdField"),
@@ -130,91 +139,148 @@ async function saveSubtitleScope() {
 }
 
 // ============================================================
+// ============================================================
 // 划词释义（PRD §15）
 // ============================================================
 
-function renderLookupSites() {
-  fields.lookupSites.innerHTML = "";
-  for (const origin of lookupSites) {
-    const item = document.createElement("li");
+function lookupScopeList() {
+  return fields.lookupScope.value === "allowlist" ? "allowlist" : "all";
+}
 
+function renderLookupList(container, list, onRemove) {
+  container.innerHTML = "";
+  for (const origin of list) {
+    const item = document.createElement("li");
     const label = document.createElement("span");
     label.textContent = origin;
-
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "site-remove";
     remove.textContent = "移除";
-    remove.addEventListener("click", () => removeLookupSite(origin));
-
+    remove.addEventListener("click", () => onRemove(origin));
     item.append(label, remove);
-    fields.lookupSites.appendChild(item);
+    container.appendChild(item);
   }
 }
 
-/**
- * 划词的保存走独立通道：它涉及 host 权限，必须在用户手势里申请，
- * 因此不塞进「保存并授权」那条主流程，改一处存一处。
- */
-async function saveLookup(patch = {}) {
+function renderLookupSites() {
+  renderLookupList(fields.lookupSites, lookupSites, removeLookupSite);
+  renderLookupList(fields.lookupBlockedSites, lookupBlockedSites, removeBlockedSite);
+  const allowlist = lookupScopeList() === "allowlist";
+  fields.lookupAllowField.hidden = !allowlist;
+  fields.lookupBlockField.hidden = allowlist;
+}
+
+/** 划词需要的 host 权限：词典域 + 页面注入范围。 */
+function lookupOriginsToRequest() {
+  const origins = ["https://dict.youdao.com/*"];
+  if (lookupScopeList() === "allowlist") {
+    origins.push(...lookupSites.map((origin) => `${origin}/*`));
+  } else {
+    origins.push("https://*/*", "http://*/*");
+  }
+  return origins;
+}
+
+async function refreshLookupStatus() {
+  try {
+    const [status, stats] = await Promise.all([
+      chrome.runtime.sendMessage({ action: "lookupPermissionStatus" }),
+      chrome.runtime.sendMessage({ action: "lookupCacheStats" }),
+    ]);
+    const parts = [];
+    if (status?.success) {
+      parts.push(status.dictGranted ? "词典权限：已授" : "词典权限：未授（查词会退化成纯 AI）");
+      parts.push(status.siteGranted ? "页面权限：已授" : "页面权限：未授（不会注入）");
+    }
+    if (stats?.success) {
+      const kb = Math.max(1, Math.round((stats.bytes || 0) / 1024));
+      parts.push(`缓存 ${stats.count || 0} 条（约 ${kb} KB）`);
+    }
+    fields.lookupStatus.textContent = parts.join("；") || "—";
+  } catch (error) {
+    fields.lookupStatus.textContent = "状态暂时读不到。";
+  }
+}
+
+async function persistLookup(patch = {}) {
   const stored = await chrome.storage.local.get(BILI_SETTINGS.STORAGE_KEY);
   const settings = BILI_SETTINGS.normalize({
     ...stored[BILI_SETTINGS.STORAGE_KEY],
     lookupEnabled: fields.lookupEnabled.checked,
+    lookupScope: lookupScopeList(),
     lookupSites,
+    lookupBlockedSites,
     ...patch,
   });
   await chrome.storage.local.set({ [BILI_SETTINGS.STORAGE_KEY]: settings });
-
-  // 让后台按新名单重新注册内容脚本；失败只提示，不影响已保存的设置。
   try {
     const result = await chrome.runtime.sendMessage({ action: "syncLookupScripts" });
     if (result?.missingPermission) {
-      showStatus("已保存，但站点权限没给到，注入不会生效。", { tone: "warn" });
-      return settings;
+      showStatus("已保存，但页面权限还没给到，注入不会生效。点「授予所需权限」。", { tone: "warn" });
     }
   } catch (error) {
     // 后台没醒着也不影响设置本身，下次打开页面会自己对齐。
   }
+  await refreshLookupStatus();
   return settings;
 }
 
-async function addLookupSite() {
-  const origin = BILI_SETTINGS.normalizeLookupOrigin(fields.lookupSiteInput.value);
-  if (!origin) {
-    showStatus("站点格式不对，填 example.com 或 https://example.com 试试。", { tone: "error" });
-    return;
-  }
-  if (lookupSites.includes(origin)) {
-    showStatus("这个站点已经在名单里了。", { tone: "warn" });
-    return;
-  }
-
-  const pattern = `${origin}/*`;
+async function grantLookupPermissions() {
+  const origins = lookupOriginsToRequest();
   let granted = false;
   try {
-    granted = await chrome.permissions.request({ origins: [pattern] });
+    granted = await chrome.permissions.request({ origins });
   } catch (error) {
     granted = false;
   }
   if (!granted) {
-    showStatus("没有授权这个站点，划词不会生效。", { tone: "warn" });
+    showStatus("没有授权，划词不会生效。", { tone: "warn" });
+    await refreshLookupStatus();
     return;
   }
+  await persistLookup();
+  showStatus("权限已授予，刷新目标页面后生效。");
+}
 
-  lookupSites = BILI_SETTINGS.normalizeLookupSites([...lookupSites, origin]);
-  fields.lookupSiteInput.value = "";
-  fields.lookupEnabled.checked = true;
+async function addSite(listName) {
+  const input = listName === "allowlist" ? fields.lookupSiteInput : fields.lookupBlockInput;
+  const origin = BILI_SETTINGS.normalizeLookupOrigin(input.value);
+  if (!origin) {
+    showStatus("站点格式不对，填 example.com 或 https://example.com 试试。", { tone: "error" });
+    return;
+  }
+  const list = listName === "allowlist" ? lookupSites : lookupBlockedSites;
+  if (list.includes(origin)) {
+    showStatus("这个站点已经在名单里了。", { tone: "warn" });
+    return;
+  }
+  if (listName === "allowlist") {
+    // 白名单模式下要单独申请这个站点的权限；黑名单是排除项，不需要授权。
+    let granted = false;
+    try {
+      granted = await chrome.permissions.request({ origins: [`${origin}/*`] });
+    } catch (error) {
+      granted = false;
+    }
+    if (!granted) {
+      showStatus("没有授权这个站点，划词不会生效。", { tone: "warn" });
+      return;
+    }
+    lookupSites = BILI_SETTINGS.normalizeLookupSites([...lookupSites, origin]);
+  } else {
+    lookupBlockedSites = BILI_SETTINGS.normalizeLookupSites([...lookupBlockedSites, origin]);
+  }
+  input.value = "";
   renderLookupSites();
-  await saveLookup();
-  showStatus(`已添加 ${origin}，打开该站点的页面即可使用。`);
+  await persistLookup();
+  showStatus(`已添加 ${origin}。`);
 }
 
 async function removeLookupSite(origin) {
   lookupSites = lookupSites.filter((item) => item !== origin);
   renderLookupSites();
-  await saveLookup();
-  // 名单删了就把权限也退掉：不然"移除"只是不注入，权限还挂着。
+  await persistLookup();
   try {
     await chrome.permissions.remove({ origins: [`${origin}/*`] });
   } catch (error) {
@@ -223,11 +289,38 @@ async function removeLookupSite(origin) {
   showStatus("已移除该站点。");
 }
 
+async function removeBlockedSite(origin) {
+  lookupBlockedSites = lookupBlockedSites.filter((item) => item !== origin);
+  renderLookupSites();
+  await persistLookup();
+  showStatus("已从黑名单移除。");
+}
+
 async function saveLookupEnabled() {
-  await saveLookup();
+  if (fields.lookupEnabled.checked && lookupScopeList() === "all") {
+    // 全站模式要先拿到页面权限，否则注册了也注入不进去。
+    await grantLookupPermissions();
+  } else {
+    await persistLookup();
+  }
   showStatus(fields.lookupEnabled.checked ? "划词释义已开启" : "划词释义已关闭");
 }
 
+async function saveLookupScope() {
+  renderLookupSites();
+  await persistLookup();
+  showStatus("生效范围已保存，刷新页面后生效。");
+}
+
+async function clearLookupCache() {
+  try {
+    const result = await chrome.runtime.sendMessage({ action: "clearLookupCache" });
+    showStatus(`已清空 ${result?.removed || 0} 条划词缓存。`);
+  } catch (error) {
+    showStatus("清空失败，请重试。", { tone: "error" });
+  }
+  await refreshLookupStatus();
+}
 // 固定 id 这一栏只在对应策略下才有意义，其余时候收起，少一个要填的空。
 function toggleSessionIdField() {
   fields.sessionIdField.hidden = fields.sessionMode.value !== BILI_SETTINGS.SESSION_MODES.FIXED;
@@ -301,8 +394,9 @@ async function saveAppearance() {
   BILI_SETTINGS.applyAppearance(settings);
 }
 
-// 划词站点名单：列表由这里驱动，保存时整份写回。
+// 划词的两个名单：列表由这里驱动，保存时整份写回。
 let lookupSites = [];
+let lookupBlockedSites = [];
 
 function currentSettings(storedExtras = {}) {
   // 选了具体厂商时不提交协议与地址：这两栏藏着，可能还留着上次自定义的旧值。
@@ -438,8 +532,11 @@ async function load() {
   fields.extraHeaders.value = settings.aiExtraHeaders;
   fields.subtitleLangScope.value = settings.subtitleLangScope;
   fields.lookupEnabled.checked = settings.lookupEnabled === true;
+  fields.lookupScope.value = settings.lookupScope || "all";
   lookupSites = [...settings.lookupSites];
+  lookupBlockedSites = [...settings.lookupBlockedSites];
   renderLookupSites();
+  refreshLookupStatus();
   toggleSessionIdField();
   fields.chunkMode.value = settings.analysisChunkMode;
   fields.overlapChars.value = settings.analysisOverlapChars;
@@ -778,12 +875,21 @@ fields.subtitleLangScope.addEventListener("change", saveSubtitleScope);
 // 划词：勾选框、添加按钮、输入框回车三条入口都存一次。permissions.request
 // 必须在用户手势里调用，所以这三处各自触发保存，而不是等主保存按钮。
 fields.lookupEnabled.addEventListener("change", saveLookupEnabled);
-fields.lookupSiteAdd.addEventListener("click", addLookupSite);
-fields.lookupSiteInput.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
-  event.preventDefault();
-  addLookupSite();
-});
+fields.lookupScope.addEventListener("change", saveLookupScope);
+fields.lookupSiteAdd.addEventListener("click", () => addSite("allowlist"));
+fields.lookupBlockAdd.addEventListener("click", () => addSite("blacklist"));
+for (const [input, list] of [
+  [fields.lookupSiteInput, "allowlist"],
+  [fields.lookupBlockInput, "blacklist"],
+]) {
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    addSite(list);
+  });
+}
+fields.lookupGrantBtn.addEventListener("click", grantLookupPermissions);
+fields.lookupClearCacheBtn.addEventListener("click", clearLookupCache);
 
 document.getElementById("backupExportBtn").addEventListener("click", exportBackup);
 document.getElementById("backupImportBtn").addEventListener("click", () => {

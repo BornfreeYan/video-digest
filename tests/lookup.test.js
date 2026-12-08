@@ -233,3 +233,82 @@ test("缓存键对同一个词与同一句稳定，对模型变化敏感", () =>
   assert.equal(a, b);
   assert.notEqual(a, c);
 });
+
+// ============================================================
+// 渐进渲染与分层缓存（v0.4）
+// ============================================================
+
+async function waitFor(predicate, timeoutMs = 500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return predicate();
+}
+
+test("词典段通过 onDict 拿到内容，且早于 AI 返回", async () => {
+  const { store } = makeStore();
+  const events = [];
+  let releaseAi;
+  const gate = new Promise((resolve) => { releaseAi = resolve; });
+
+  const service = SERVICE.createLookupService({
+    store,
+    getSettings: async () => ({ aiModel: "m" }),
+    requestAiCompletion: async () => {
+      await gate;
+      return { text: JSON.stringify({ gloss: "语境义" }) };
+    },
+    loadPromptSection: async (file) => file,
+    logDebug: () => {},
+  });
+
+  const pending = service.lookup(
+    {
+      term: "harness",
+      sentence: "句子。",
+      fetch: async () => ({
+        ok: true,
+        json: async () => ({ data: { entries: [{ entry: "harness", explain: "n. 挽具" }] } }),
+      }),
+    },
+    { onDict: (dict) => events.push(`dict:${dict.gloss}`) },
+  );
+
+  // 让词典那一步跑完（它不依赖 AI 的 gate），但不要放行 AI。
+  assert.equal(await waitFor(() => events.length === 1), true, "词典应当先回调");
+  assert.match(events[0], /挽具/);
+  assert.equal(events.some((item) => item.startsWith("ai:")), false);
+
+  releaseAi();
+  const result = await pending;
+  assert.equal(result.gloss, "语境义");
+});
+
+test("缓存分层：词典条目一年有效，AI 条目 90 天后过期", async () => {
+  let clock = 1_000;
+  const { store } = makeStore({ now: () => clock });
+  const dictKey = STORE.keyOf("dict", "harness");
+  const aiKey = STORE.keyOf("ai", "abc");
+
+  await store.put(dictKey, { gloss: "n. 挽具" }, { ttlMs: STORE.DICT_TTL_MS });
+  await store.put(aiKey, { gloss: "语境义" }, { ttlMs: STORE.AI_TTL_MS });
+
+  clock += 100 * STORE.DAY_MS;
+  assert.ok(await store.get(dictKey), "词典条目一年内都该在");
+  assert.equal(await store.get(aiKey), null, "AI 条目过了 90 天应当失效");
+
+  clock += 300 * STORE.DAY_MS;
+  assert.equal(await store.get(dictKey), null);
+});
+
+test("缓存统计能报出条数与粗略体积", async () => {
+  const { store } = makeStore();
+  await store.put(STORE.keyOf("dict", "a"), { gloss: "x" });
+  await store.put(STORE.keyOf("ai", "b"), { gloss: "y" });
+  const stats = await store.stats();
+  assert.equal(stats.count, 2);
+  assert.equal(stats.dictCount, 1);
+  assert.ok(stats.bytes > 0);
+});

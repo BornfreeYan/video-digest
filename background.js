@@ -427,6 +427,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // ============================================================
 
 const LOOKUP_SCRIPT_ID = "video-digest-lookup";
+// 词典域：不走安装期 host_permissions，用户开启划词时一起申请。
+const LOOKUP_DICT_ORIGINS = ["https://dict.youdao.com/*"];
+const LOOKUP_ALL_MATCHES = ["http://*/*", "https://*/*"];
 
 function lookupSitePatterns(sites) {
   return (Array.isArray(sites) ? sites : [])
@@ -436,11 +439,36 @@ function lookupSitePatterns(sites) {
 }
 
 /**
- * 把「允许划词的站点」同步成动态注册的内容脚本。
+ * 范围模式决定注入哪些页面：
+ * - all（默认）：全站注入，黑名单用 excludeMatches 排除；
+ * - allowlist：只注入名单里的站点。
+ */
+function lookupRegistration(settings) {
+  if (settings?.lookupEnabled !== true) return null;
+  if (settings.lookupScope === "allowlist") {
+    const matches = lookupSitePatterns(settings.lookupSites);
+    return matches.length ? { matches, excludeMatches: [] } : null;
+  }
+  return {
+    matches: LOOKUP_ALL_MATCHES,
+    excludeMatches: lookupSitePatterns(settings.lookupBlockedSites),
+  };
+}
+
+/** 这个配置生效需要哪些 host 权限。 */
+function lookupRequiredOrigins(settings) {
+  const config = lookupRegistration(settings);
+  if (!config) return [];
+  const origins = [...config.matches];
+  // 「全站」模式下黑名单站点是排除项，不需要额外授权。
+  return origins;
+}
+
+/**
+ * 把范围模式同步成动态注册的内容脚本。
  *
  * 为什么不用静态 content_scripts：静态声明必须在安装期写死 matches，等于向用户
- * 索要一个「到处都在」的权限。动态注册只在用户勾了站点之后才存在，删掉站点就
- * 彻底不在那一页出现。
+ * 索要一个「到处都在」的权限。动态注册只在用户开启之后才存在。
  */
 async function syncLookupScripts() {
   const scripting = globalThis.chrome?.scripting;
@@ -449,7 +477,7 @@ async function syncLookupScripts() {
   }
 
   const settings = await getSettings();
-  const patterns = lookupSitePatterns(settings.lookupSites);
+  const config = lookupRegistration(settings);
 
   // 先清后注册：名单变了还要处理「删掉某个站点」的情况，整体重注册最简单。
   try {
@@ -461,29 +489,49 @@ async function syncLookupScripts() {
     debugLog("[Bilibili Digest] 清理划词注入失败：", error?.message || error);
   }
 
-  if (!settings.lookupEnabled || !patterns.length) return { success: true, count: 0 };
+  if (!config) return { success: true, count: 0, scope: settings.lookupScope };
 
   // 没授权就不注册：注册了也注入不进去，只会在控制台留噪音。
   let granted = false;
   try {
-    granted = await chrome.permissions.contains({ origins: patterns });
+    granted = await chrome.permissions.contains({ origins: lookupRequiredOrigins(settings) });
   } catch (error) {
     granted = false;
   }
-  if (!granted) return { success: true, count: 0, missingPermission: true };
+  if (!granted) {
+    return { success: true, count: 0, scope: settings.lookupScope, missingPermission: true };
+  }
 
   await scripting.registerContentScripts([
     {
       id: LOOKUP_SCRIPT_ID,
-      matches: patterns,
+      matches: config.matches,
+      ...(config.excludeMatches.length ? { excludeMatches: config.excludeMatches } : {}),
       js: ["content-read.js"],
       runAt: "document_idle",
       allFrames: false,
     },
   ]);
-  return { success: true, count: patterns.length };
+  return { success: true, count: config.matches.length, scope: settings.lookupScope };
 }
 
+/** 设置页用来显示「词典权限有没有给到」。 */
+async function lookupPermissionStatus() {
+  const settings = await getSettings();
+  const check = async (origins) => {
+    try {
+      return await chrome.permissions.contains({ origins });
+    } catch (error) {
+      return false;
+    }
+  };
+  return {
+    success: true,
+    scope: settings.lookupScope,
+    dictGranted: await check(LOOKUP_DICT_ORIGINS),
+    siteGranted: await check(lookupRequiredOrigins(settings)),
+  };
+}
 // service worker 每次唤醒都对齐一次：升级后名单还在，靠这句自动恢复注入。
 try {
   syncLookupScripts().catch(() => {});
@@ -760,18 +808,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // ============================================================
 
   if (message?.action === "lookupWord") {
+    const tabId = sender.tab?.id;
+    const requestId = String(message.requestId || "");
     lookupService
-      .lookup({
-        term: message.term,
-        sentence: message.sentence,
-        previousSentence: message.previousSentence,
-        pageTitle: message.pageTitle,
-        sourceHost: message.sourceHost,
-        force: message.force === true,
-        // 词典走后台直连：带 host 权限的扩展请求不受 CORS 限制，
-        // 而从内容脚本发起会被页面身份约束。
-        fetch: (...args) => globalThis.fetch(...args),
-      })
+      .lookup(
+        {
+          term: message.term,
+          sentence: message.sentence,
+          previousSentence: message.previousSentence,
+          pageTitle: message.pageTitle,
+          sourceHost: message.sourceHost,
+          force: message.force === true,
+          // 词典走后台直连：带 host 权限的扩展请求不受 CORS 限制，
+          // 而从内容脚本发起会被页面身份约束。
+          fetch: (...args) => globalThis.fetch(...args),
+        },
+        {
+          // 词典先到就先推给页面，「加载中」只覆盖 AI 那一段。
+          onDict: (dict) => {
+            if (!tabId) return;
+            chrome.tabs
+              .sendMessage(tabId, {
+                action: "lookupPartial",
+                requestId,
+                dictGloss: dict.gloss,
+                dictEntries: dict.entries,
+                fromCache: dict.fromCache,
+              })
+              .catch(() => {});
+          },
+        },
+      )
       .then(sendResponse)
       .catch((error) => sendResponse({
         success: false,
@@ -781,6 +848,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.action === "lookupPermissionStatus") {
+    lookupPermissionStatus()
+      .then(sendResponse)
+      .catch((error) => sendResponse({ success: false, message: error?.message || "" }));
+    return true;
+  }
+
+  if (message?.action === "lookupCacheStats") {
+    lookupService
+      .stats()
+      .then((stats) => sendResponse({ success: true, ...stats }))
+      .catch(() => sendResponse({ success: false }));
+    return true;
+  }
+
+  if (message?.action === "clearLookupCache") {
+    lookupService
+      .clearCache()
+      .then((removed) => sendResponse({ success: true, removed }))
+      .catch((error) => sendResponse({ success: false, message: error?.message || "" }));
+    return true;
+  }
   if (message?.action === "syncLookupScripts") {
     syncLookupScripts()
       .then(sendResponse)

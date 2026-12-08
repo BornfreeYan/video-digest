@@ -624,3 +624,17 @@ test("换默认色板时，旧默认值一次性迁移到新默认", () => {
   assert.equal(settings.normalize({ accentTheme: "neon" }).accentTheme, "claude");
   assert.equal(settings.normalize({}).accentTheme, "claude");
 });
+
+test("划词范围模式：默认全站开启，黑名单与白名单都做规范化", () => {
+  const settings = require("../settings.js");
+  assert.equal(settings.normalize({}).lookupScope, "all");
+  assert.equal(settings.normalize({ lookupScope: "allowlist" }).lookupScope, "allowlist");
+  assert.equal(settings.normalize({ lookupScope: "乱填" }).lookupScope, "all");
+
+  const blocked = settings.normalize({
+    lookupBlockedSites: ["https://x.com/home", "obsidian.md", "x.com"],
+  }).lookupBlockedSites;
+  // 只留 origin，重复的合并成一条。
+  assert.deepEqual(blocked, ["https://x.com", "https://obsidian.md"]);
+  assert.deepEqual(settings.normalize({}).lookupBlockedSites, []);
+});
