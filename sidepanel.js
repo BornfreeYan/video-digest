@@ -350,13 +350,16 @@ async function switchPanelMode() {
       await chrome.sidePanel.open({ tabId: tab.id });
       // 走后台把「浮层已收起」这个状态落库：只发一帧消息的话状态没变，
       // 切回标签页时页内面板会自己重新展开，出现两个面板共存。
-      await sendToBackground({ action: "setPagePanelOpen", open: false }, { idempotent: true })
-        .catch(() => {});
+      await sendToBackground({ action: "setPagePanelOpen", open: false, tabId: tab.id },
+        { idempotent: true }).catch(() => {});
     } else {
       // 先让后台广播「浮层展开」，再关分屏：关掉分屏会立刻销毁这份文档，
       // 顺序反过来的话最后那条消息发不出去，页面上就什么都不剩了。
-      await sendToBackground({ action: "setPagePanelOpen", open: true }, { idempotent: true })
-        .catch(() => {});
+      await sendToBackground({ action: "setPagePanelOpen", open: true, tabId: tab.id },
+        { idempotent: true }).catch(() => {});
+      // 状态里只有「开着」，恢复出来是小圆球；再发一条展开指令，
+      // 让面板直接以展开态回来，不用用户再点一次。
+      chrome.tabs.sendMessage(tab.id, { action: "pagePanelExpand" }).catch(() => {});
       await chrome.sidePanel.setOptions({ tabId: tab.id, enabled: false });
     }
     syncPanelModeButton(target);

@@ -366,14 +366,27 @@ function isPanelHost(value) {
   return Boolean(BILI_SITE_YOUTUBE.parse(value));
 }
 
-function setPagePanelOpen(open) {
+/**
+ * 打开或收起页内浮层。
+ *
+ * tabId 有值时只通知那一个标签页：分屏与浮层是「按标签页」的形态，广播给所有
+ * 视频标签页会让非活动标签页也长出一个浮层，切回来就与分屏叠在一起。
+ * 没有 tabId 时退回到「当前活动标签页」，保持旧调用方（工具栏按钮）的行为。
+ */
+function setPagePanelOpen(open, tabId = null) {
   const operation = pagePanelWrite.then(async () => {
     await chrome.storage.local.set({ [PAGE_PANEL_KEY]: open });
-    const tabs = await new Promise(resolve => chrome.tabs.query({
-      url: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
-    }, resolve));
-    await Promise.all(tabs.filter(tab => isPanelHost(tab.url)).map(tab =>
-      chrome.tabs.sendMessage(tab.id, { action: "pagePanelStateChanged", open }).catch(() => {}),
+    let targets = [];
+    if (Number.isInteger(tabId)) {
+      targets = [tabId];
+    } else {
+      const tabs = await new Promise(resolve => chrome.tabs.query({
+        url: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
+      }, resolve));
+      targets = tabs.filter(tab => isPanelHost(tab.url)).map(tab => tab.id);
+    }
+    await Promise.all(targets.map(id =>
+      chrome.tabs.sendMessage(id, { action: "pagePanelStateChanged", open }).catch(() => {}),
     ));
     return { success: true, open };
   });
@@ -383,6 +396,8 @@ function setPagePanelOpen(open) {
 
 async function handleOpenSidePanel(tab) {
   if (!tab || !isPanelHost(tab.url)) return { success: false };
+  // 工具栏按钮是「全局打开」：各视频标签页的状态保持一致。
+  // 分屏模式下关闭浮层走的是带 tabId 的调用，不会波及别的页面。
   return setPagePanelOpen(true);
 }
 
@@ -599,6 +614,11 @@ async function clearStorageStore(storeName) {
 
 const SPLIT_PANEL_PATH = "sidepanel.html?split=1";
 
+// 当前处于分屏的标签页。这些页面的浮层状态一律按「关闭」回报，
+// 否则刷新后 restore() 会把别处存的 open=true 恢复成一个浮层，与分屏叠在一起。
+// service worker 重启会清空，下一次 tab 更新会重新登记。
+const splitTabs = new Set();
+
 function isVideoPageUrl(value) {
   try {
     const url = new URL(String(value || ""));
@@ -641,6 +661,13 @@ async function prepareSidePanelForTab(tabId, url) {
       ...(split ? { path: SPLIT_PANEL_PATH } : {}),
       enabled: split,
     });
+    if (split) {
+      splitTabs.add(tabId);
+      // 进了分屏就不要浮层：把这一页残留的浮层收掉。
+      chrome.tabs.sendMessage(tabId, { action: "pagePanelStateChanged", open: false }).catch(() => {});
+    } else {
+      splitTabs.delete(tabId);
+    }
     return { success: true, split };
   } catch (error) {
     return { success: false, message: error?.message || "" };
@@ -690,14 +717,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
     }
     if (message.action === "setPagePanelOpen") {
+      // 带上 tabId 时只作用于那一页；分屏文档没有自己的 tabId，由调用方给。
       if (typeof message.open !== "boolean") {
         sendResponse({ success: false });
         return false;
       }
-      setPagePanelOpen(message.open).then(sendResponse).catch(() => sendResponse({ success: false }));
+      setPagePanelOpen(message.open, message.tabId).then(sendResponse).catch(() => sendResponse({ success: false }));
     } else {
       pagePanelWrite.then(() => chrome.storage.local.get([PAGE_PANEL_KEY, PAGE_PANEL_LAYOUT_KEY]))
-        .then(data => sendResponse({ success: true, open: data[PAGE_PANEL_KEY] === true,
+        .then(data => sendResponse({ success: true,
+          // 分屏中的标签页一律回报「浮层关闭」：否则刷新后会把别处存的 true
+          // 恢复成浮层，与分屏叠在一起。
+          open: splitTabs.has(sender?.tab?.id) ? false : data[PAGE_PANEL_KEY] === true,
           layout: { ...normalizePagePanelLayout(data[PAGE_PANEL_LAYOUT_KEY]), version: data[PAGE_PANEL_LAYOUT_KEY]?.version || 0 },
         }))
         .catch(() => sendResponse({ success: false }));

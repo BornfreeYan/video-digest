@@ -197,7 +197,18 @@
       applyLayout(message.layout);
       return;
     }
+    // 从分屏切回浮窗时，光有 open 状态只会恢复成「小圆球」，用户还得再点一下。
+    // 这条指令直接把面板展开，并保证宿主存在。
+    if (message?.action === "pagePanelExpand") {
+      revision++;
+      if (!host?.isConnected) render(true);
+      show();
+      return;
+    }
     if (message?.action !== "pagePanelStateChanged") return;
+    // 非活动标签页不要长浮层：分屏与浮层是按标签页的形态，广播到后台标签页
+    // 会在切回来时和分屏叠在一起。
+    if (message.open === true && document.visibilityState === "hidden") return;
     revision++;
     render(message.open === true);
     // 重新展开时把后台那份布局再套一遍：分屏期间窗口变窄过，内存里的
