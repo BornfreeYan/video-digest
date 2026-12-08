@@ -1578,3 +1578,15 @@ kbd {
   color: var(--reading-text);
   overflow-wrap: anywhere;
 }
+
+/* 问答的依据标签：基于字幕的不标，通用知识 / AI 观点要标出来 */
+.qa-basis {
+  display: inline-block;
+  margin: 2px 0 4px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.04));
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}

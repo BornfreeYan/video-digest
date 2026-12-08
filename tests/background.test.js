@@ -1050,7 +1050,9 @@ test("问答端到端：检索、生成、引用校验、历史落库与删除",
   assert.equal(emptied.entries.length, 0);
 });
 
-test("引用全是幻觉时整条回答替换为兜底文案", async () => {
+test("没有引用的回答不再被兜底文案吃掉，改为标成通用知识", async () => {
+  // v0.4 起按依据分级作答：字幕里没有依据时允许用模型自己的知识回答，
+  // 但必须标明来源，也不保留任何时间戳（避免给出不存在的出处）。
   const ctx = createBackground({
     ...QA_FIXTURE,
     aiReply: { answer: "编造的结论，没有任何时间戳" },
@@ -1064,7 +1066,43 @@ test("引用全是幻觉时整条回答替换为兜底文案", async () => {
   });
 
   assert.equal(result.success, true);
-  assert.match(result.entry.answer, /未能从字幕中找到/);
+  assert.equal(result.entry.basis, "general");
+  assert.equal(result.entry.answer, "编造的结论，没有任何时间戳");
+  assert.deepEqual(result.entry.citations, []);
+  assert.deepEqual(result.entry.clickable, []);
+});
+
+test("模型自报 opinion 时按观点处理，不要求字幕引用", async () => {
+  const ctx = createBackground({
+    ...QA_FIXTURE,
+    aiReply: { basis: "opinion", answer: "我认为这个论点只对了一半，因为……" },
+  });
+
+  const result = await ctx.send({
+    action: "askQuestion",
+    bvid: BVID,
+    page: 1,
+    question: "你怎么看视频里的这个观点？",
+  });
+
+  assert.equal(result.entry.basis, "opinion");
+  assert.deepEqual(result.entry.citations, []);
+});
+
+test("模型自称基于字幕但引用落不进字幕时，降级为通用知识而不是拒绝回答", async () => {
+  const ctx = createBackground({
+    ...QA_FIXTURE,
+    aiReply: { basis: "transcript", answer: "结论 [99:99]" },
+  });
+
+  const result = await ctx.send({
+    action: "askQuestion",
+    bvid: BVID,
+    page: 1,
+    question: "随便问",
+  });
+
+  assert.equal(result.entry.basis, "general");
   assert.deepEqual(result.entry.citations, []);
 });
 

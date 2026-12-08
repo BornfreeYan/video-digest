@@ -1860,6 +1860,16 @@ function renderQaCard(entry) {
     card.append(head, question, answer);
     return card;
   }
+  // 依据标签：让用户一眼分清哪段来自视频、哪段是模型自己的知识或判断。
+  const basis = entry.basis === "opinion" ? "AI 观点"
+    : entry.basis === "general" ? "通用知识"
+      : entry.basis === "transcript" ? "" : "";
+  const basisTag = basis ? document.createElement("span") : null;
+  if (basisTag) {
+    basisTag.className = "qa-basis";
+    basisTag.textContent = basis;
+  }
+
   appendAnswerText(answer, entry.answer, entry.clickable);
 
   const citations = document.createElement("details");
@@ -1897,7 +1907,9 @@ function renderQaCard(entry) {
   });
   actions.append(copyBtn);
 
-  card.append(head, question, answer);
+  card.append(head, question);
+  if (basisTag) card.append(basisTag);
+  card.append(answer);
   if ((entry.citations || []).length) card.append(citations);
   card.append(actions);
   return card;
