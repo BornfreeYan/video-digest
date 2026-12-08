@@ -15,6 +15,10 @@ const fields = {
   concurrency: document.getElementById("aiConcurrency"),
   timeout: document.getElementById("aiTimeoutSeconds"),
   subtitleLangScope: document.getElementById("subtitleLangScope"),
+  lookupEnabled: document.getElementById("lookupEnabled"),
+  lookupSiteInput: document.getElementById("lookupSiteInput"),
+  lookupSiteAdd: document.getElementById("lookupSiteAdd"),
+  lookupSites: document.getElementById("lookupSites"),
   sessionMode: document.getElementById("aiSessionMode"),
   sessionId: document.getElementById("aiSessionId"),
   sessionIdField: document.getElementById("sessionIdField"),
@@ -125,6 +129,105 @@ async function saveSubtitleScope() {
   showStatus("字幕语言范围已保存");
 }
 
+// ============================================================
+// 划词释义（PRD §15）
+// ============================================================
+
+function renderLookupSites() {
+  fields.lookupSites.innerHTML = "";
+  for (const origin of lookupSites) {
+    const item = document.createElement("li");
+
+    const label = document.createElement("span");
+    label.textContent = origin;
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "site-remove";
+    remove.textContent = "移除";
+    remove.addEventListener("click", () => removeLookupSite(origin));
+
+    item.append(label, remove);
+    fields.lookupSites.appendChild(item);
+  }
+}
+
+/**
+ * 划词的保存走独立通道：它涉及 host 权限，必须在用户手势里申请，
+ * 因此不塞进「保存并授权」那条主流程，改一处存一处。
+ */
+async function saveLookup(patch = {}) {
+  const stored = await chrome.storage.local.get(BILI_SETTINGS.STORAGE_KEY);
+  const settings = BILI_SETTINGS.normalize({
+    ...stored[BILI_SETTINGS.STORAGE_KEY],
+    lookupEnabled: fields.lookupEnabled.checked,
+    lookupSites,
+    ...patch,
+  });
+  await chrome.storage.local.set({ [BILI_SETTINGS.STORAGE_KEY]: settings });
+
+  // 让后台按新名单重新注册内容脚本；失败只提示，不影响已保存的设置。
+  try {
+    const result = await chrome.runtime.sendMessage({ action: "syncLookupScripts" });
+    if (result?.missingPermission) {
+      showStatus("已保存，但站点权限没给到，注入不会生效。", { tone: "warn" });
+      return settings;
+    }
+  } catch (error) {
+    // 后台没醒着也不影响设置本身，下次打开页面会自己对齐。
+  }
+  return settings;
+}
+
+async function addLookupSite() {
+  const origin = BILI_SETTINGS.normalizeLookupOrigin(fields.lookupSiteInput.value);
+  if (!origin) {
+    showStatus("站点格式不对，填 example.com 或 https://example.com 试试。", { tone: "error" });
+    return;
+  }
+  if (lookupSites.includes(origin)) {
+    showStatus("这个站点已经在名单里了。", { tone: "warn" });
+    return;
+  }
+
+  const pattern = `${origin}/*`;
+  let granted = false;
+  try {
+    granted = await chrome.permissions.request({ origins: [pattern] });
+  } catch (error) {
+    granted = false;
+  }
+  if (!granted) {
+    showStatus("没有授权这个站点，划词不会生效。", { tone: "warn" });
+    return;
+  }
+
+  lookupSites = BILI_SETTINGS.normalizeLookupSites([...lookupSites, origin]);
+  fields.lookupSiteInput.value = "";
+  fields.lookupEnabled.checked = true;
+  renderLookupSites();
+  await saveLookup();
+  showStatus(`已添加 ${origin}，打开该站点的页面即可使用。`);
+}
+
+async function removeLookupSite(origin) {
+  lookupSites = lookupSites.filter((item) => item !== origin);
+  renderLookupSites();
+  await saveLookup();
+  // 名单删了就把权限也退掉：不然"移除"只是不注入，权限还挂着。
+  try {
+    await chrome.permissions.remove({ origins: [`${origin}/*`] });
+  } catch (error) {
+    // 权限本来就没给过，忽略。
+  }
+  showStatus("已移除该站点。");
+}
+
+async function saveLookupEnabled() {
+  await saveLookup();
+  showStatus(fields.lookupEnabled.checked ? "划词释义已开启" : "划词释义已关闭");
+}
+
 // 固定 id 这一栏只在对应策略下才有意义，其余时候收起，少一个要填的空。
 function toggleSessionIdField() {
   fields.sessionIdField.hidden = fields.sessionMode.value !== BILI_SETTINGS.SESSION_MODES.FIXED;
@@ -197,6 +300,9 @@ async function saveAppearance() {
   // 侧边栏由自己的 storage 监听器跟进。
   BILI_SETTINGS.applyAppearance(settings);
 }
+
+// 划词站点名单：列表由这里驱动，保存时整份写回。
+let lookupSites = [];
 
 function currentSettings(storedExtras = {}) {
   // 选了具体厂商时不提交协议与地址：这两栏藏着，可能还留着上次自定义的旧值。
@@ -331,6 +437,9 @@ async function load() {
   fields.sessionId.value = settings.aiSessionId;
   fields.extraHeaders.value = settings.aiExtraHeaders;
   fields.subtitleLangScope.value = settings.subtitleLangScope;
+  fields.lookupEnabled.checked = settings.lookupEnabled === true;
+  lookupSites = [...settings.lookupSites];
+  renderLookupSites();
   toggleSessionIdField();
   fields.chunkMode.value = settings.analysisChunkMode;
   fields.overlapChars.value = settings.analysisOverlapChars;
@@ -665,6 +774,16 @@ document.getElementById("testBtn").addEventListener("click", testConnection);
 document.getElementById("generateSessionIdBtn").addEventListener("click", generateSessionId);
 fields.sessionMode.addEventListener("change", toggleSessionIdField);
 fields.subtitleLangScope.addEventListener("change", saveSubtitleScope);
+
+// 划词：勾选框、添加按钮、输入框回车三条入口都存一次。permissions.request
+// 必须在用户手势里调用，所以这三处各自触发保存，而不是等主保存按钮。
+fields.lookupEnabled.addEventListener("change", saveLookupEnabled);
+fields.lookupSiteAdd.addEventListener("click", addLookupSite);
+fields.lookupSiteInput.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  addLookupSite();
+});
 
 document.getElementById("backupExportBtn").addEventListener("click", exportBackup);
 document.getElementById("backupImportBtn").addEventListener("click", () => {

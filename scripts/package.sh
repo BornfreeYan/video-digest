@@ -15,6 +15,7 @@ FILES=(
   background.js
   content.js
   content-youtube.js
+  content-read.js
   page-panel.js
   settings.js
   sidepanel.html

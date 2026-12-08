@@ -61,6 +61,14 @@ const PROMPTS = {
     videoTitle: "测试标题",
     currentText: "用户当前笔记",
   },
+  "lookup.md": {
+    pageTitle: "测试文章",
+    sourceHost: "example.com",
+    term: "harness",
+    sentence: "A harness keeps the agent on rails.",
+    previousSentence: "上一句。",
+    dictGloss: "n. 挽具",
+  },
 };
 
 // 形如 {videoTitle} 的占位符。提示词里的 JSON 示例都以引号开头（{"chapters"），不会误伤。

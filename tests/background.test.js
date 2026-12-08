@@ -20,6 +20,9 @@ const QA_SERVICE = require("../lib/qa-service.js");
 const TASKS = require("../lib/task-manager.js");
 const NOTE_DB = require("../lib/note-db.js");
 const IDB = require("../lib/idb.js");
+const DICT_YOUDAO = require("../lib/dict-youdao.js");
+const LOOKUP_STORE = require("../lib/lookup-store.js");
+const LOOKUP_SERVICE = require("../lib/lookup-service.js");
 const { createMemoryIndexedDb } = require("./helpers/memory-idb.js");
 const { memoryStorage } = require("./helpers/memory-storage.js");
 
@@ -171,6 +174,9 @@ function createBackground({
     BILI_TASKS: TASKS,
     BILI_NOTE_DB: NOTE_DB,
     BILI_IDB: IDB,
+    BILI_DICT_YOUDAO: DICT_YOUDAO,
+    BILI_LOOKUP_STORE: LOOKUP_STORE,
+    BILI_LOOKUP_SERVICE: LOOKUP_SERVICE,
   };
   context.globalThis = context;
   vm.createContext(context);

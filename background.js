@@ -30,6 +30,11 @@ importScripts(
   "lib/qa-retrieval.js",
   "lib/qa-citations.js",
   "lib/qa-service.js",
+  // 划词释义：词典适配器与缓存仓库要先加载，lookup-service 顶层的 typeof
+  // 守卫在 importScripts 里立即求值。
+  "lib/dict-youdao.js",
+  "lib/lookup-store.js",
+  "lib/lookup-service.js",
 );
 
 const DEBUG = false;
@@ -140,6 +145,28 @@ const qaService = BILI_QA_SERVICE.createQaService({
   aiErrorResponse,
   onTaskProgress: (taskId, patch) => aiTasks.progress(taskId, patch),
   logError: (...args) => console.error(...args),
+});
+
+// 划词释义（PRD §15）：独立仓库 + 独立 TTL，见 lib/lookup-store.js 顶部注释。
+let lookupStoreInstance = null;
+function lookupStore() {
+  if (!lookupStoreInstance) {
+    lookupStoreInstance = BILI_LOOKUP_STORE.createLookupStore({
+      driver: BILI_IDB.createObjectStoreDriver({
+        storeName: BILI_LOOKUP_STORE.STORE_NAME,
+        indexedDB: globalThis.indexedDB,
+      }),
+    });
+  }
+  return lookupStoreInstance;
+}
+
+const lookupService = BILI_LOOKUP_SERVICE.createLookupService({
+  store: { get: (...args) => lookupStore().get(...args), put: (...args) => lookupStore().put(...args), clear: () => lookupStore().clear() },
+  getSettings,
+  requestAiCompletion,
+  loadPromptSection,
+  logDebug: debugLog,
 });
 
 const notesService = BILI_NOTES_SERVICE.createNotesService({
@@ -395,6 +422,74 @@ chrome.storage.onChanged.addListener((changes, area) => {
   });
 });
 
+// ============================================================
+// 划词释义：按站点动态注册内容脚本（PRD §15.8）
+// ============================================================
+
+const LOOKUP_SCRIPT_ID = "video-digest-lookup";
+
+function lookupSitePatterns(sites) {
+  return (Array.isArray(sites) ? sites : [])
+    .map((site) => String(site || "").trim())
+    .filter(Boolean)
+    .map((site) => `${site}/*`);
+}
+
+/**
+ * 把「允许划词的站点」同步成动态注册的内容脚本。
+ *
+ * 为什么不用静态 content_scripts：静态声明必须在安装期写死 matches，等于向用户
+ * 索要一个「到处都在」的权限。动态注册只在用户勾了站点之后才存在，删掉站点就
+ * 彻底不在那一页出现。
+ */
+async function syncLookupScripts() {
+  const scripting = globalThis.chrome?.scripting;
+  if (!scripting?.registerContentScripts) {
+    return { success: false, message: "当前环境不支持动态注入。" };
+  }
+
+  const settings = await getSettings();
+  const patterns = lookupSitePatterns(settings.lookupSites);
+
+  // 先清后注册：名单变了还要处理「删掉某个站点」的情况，整体重注册最简单。
+  try {
+    const existing = await scripting.getRegisteredContentScripts({ ids: [LOOKUP_SCRIPT_ID] });
+    if (existing?.length) {
+      await scripting.unregisterContentScripts({ ids: [LOOKUP_SCRIPT_ID] });
+    }
+  } catch (error) {
+    debugLog("[Bilibili Digest] 清理划词注入失败：", error?.message || error);
+  }
+
+  if (!settings.lookupEnabled || !patterns.length) return { success: true, count: 0 };
+
+  // 没授权就不注册：注册了也注入不进去，只会在控制台留噪音。
+  let granted = false;
+  try {
+    granted = await chrome.permissions.contains({ origins: patterns });
+  } catch (error) {
+    granted = false;
+  }
+  if (!granted) return { success: true, count: 0, missingPermission: true };
+
+  await scripting.registerContentScripts([
+    {
+      id: LOOKUP_SCRIPT_ID,
+      matches: patterns,
+      js: ["content-read.js"],
+      runAt: "document_idle",
+      allFrames: false,
+    },
+  ]);
+  return { success: true, count: patterns.length };
+}
+
+// service worker 每次唤醒都对齐一次：升级后名单还在，靠这句自动恢复注入。
+try {
+  syncLookupScripts().catch(() => {});
+} catch (error) {
+  // 测试环境没有 chrome.scripting，忽略。
+}
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (["getPagePanelState", "setPagePanelOpen", "getPagePanelHost", "setPagePanelLayout"].includes(message?.action)) {
     // 只接受两个站点的宿主标签页；宿主身份从浏览器 sender 读取，不能由网页伪造。
@@ -657,6 +752,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     )
       .then(sendResponse)
       .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
+  // ============================================================
+  // 划词释义（PRD §15）
+  // ============================================================
+
+  if (message?.action === "lookupWord") {
+    lookupService
+      .lookup({
+        term: message.term,
+        sentence: message.sentence,
+        previousSentence: message.previousSentence,
+        pageTitle: message.pageTitle,
+        sourceHost: message.sourceHost,
+        force: message.force === true,
+        // 词典走后台直连：带 host 权限的扩展请求不受 CORS 限制，
+        // 而从内容脚本发起会被页面身份约束。
+        fetch: (...args) => globalThis.fetch(...args),
+      })
+      .then(sendResponse)
+      .catch((error) => sendResponse({
+        success: false,
+        error: "LOOKUP_FAILED",
+        message: error?.message || "查词失败，请重试。",
+      }));
+    return true;
+  }
+
+  if (message?.action === "syncLookupScripts") {
+    syncLookupScripts()
+      .then(sendResponse)
+      .catch((error) => sendResponse({ success: false, message: error?.message || "" }));
     return true;
   }
 

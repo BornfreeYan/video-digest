@@ -29,6 +29,33 @@
     </section>
 
     <section class="card">
+      <h2>划词释义</h2>
+      <p class="hint">
+        在网页正文里选中一个英文词，浮出「解释」按钮，<strong>点它才查</strong>：
+        词典给一个底，AI 结合上下文回答「这个词在这里是什么意思」。
+        默认关闭，且只在你列出的站点生效——不开启就彻底静默。
+      </p>
+
+      <label class="field checkbox-field">
+        <input type="checkbox" id="lookupEnabled">
+        <span class="field-label">启用划词释义</span>
+      </label>
+
+      <div class="field">
+        <span class="field-label">允许划词的站点</span>
+        <div class="lookup-site-row">
+          <input id="lookupSiteInput" type="text" placeholder="example.com" spellcheck="false">
+          <button id="lookupSiteAdd" type="button" class="ghost-btn">添加</button>
+        </div>
+        <ul id="lookupSites" class="lookup-sites"></ul>
+        <span class="field-hint">
+          添加时会单独申请该站点的访问权限；移除站点或关闭总开关后，扩展在那个页面上不再注入任何脚本。
+          输入框、可编辑区与代码块里的选中不会触发。
+        </span>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>外观</h2>
       <p class="hint">
         本节设置仅作用于当前设备的侧边栏与本页面，修改后立即生效，无需执行「保存并授权」。

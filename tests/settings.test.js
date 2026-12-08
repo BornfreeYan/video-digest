@@ -601,6 +601,7 @@ test("SYSTEM_PROMPT_CAPABILITIES 覆盖全部内置系统提示词文件", () =>
   assert.deepEqual(files, [
     "analysis.md",
     "explain.md",
+    "lookup.md",
     "note-cleanup.md",
     "note-refine.md",
     "punctuate.md",

@@ -191,6 +191,8 @@ var BILI_SETTINGS = (() => {
     timeoutSeconds: Object.freeze({ min: 30, max: 600, default: 120 }),
     analysisOverlapChars: Object.freeze({ min: 0, max: 2000, default: 400 }),
     uiFontScale: Object.freeze({ min: 80, max: 160, default: 100 }),
+    // 划词站点名单的上限：够用（几十个站点），也挡住误粘一大段文本。
+    lookupSites: Object.freeze({ min: 1, max: 40, default: 40 }),
   });
 
   const ANALYSIS_CHUNK_MODES = Object.freeze({
@@ -280,6 +282,9 @@ var BILI_SETTINGS = (() => {
     // 只在白名单内的语言里选轨；不在范围内就报错，而不是退回列表第一条
     // （那条路会挑中观众投稿的冷门语种）。
     subtitleLangScope: SUBTITLE_SCOPES.ZH_EN,
+    // 划词释义（PRD §15）：默认关闭，站点名单默认空——不开启就彻底静默。
+    lookupEnabled: false,
+    lookupSites: Object.freeze([]),
   });
 
   const LANG_CODE_PATTERN = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$/;
@@ -433,6 +438,12 @@ var BILI_SETTINGS = (() => {
       file: "qa.md",
       label: "问答",
       reasoningAdvice: "raise",
+    }),
+    Object.freeze({
+      id: "lookup",
+      file: "lookup.md",
+      label: "网页划词",
+      reasoningAdvice: "keep-off",
     }),
   ]);
   const SYSTEM_PROMPT_FILES = Object.freeze(
@@ -781,7 +792,45 @@ var BILI_SETTINGS = (() => {
       customReasoningEffort: normalizeCustomReasoningEffort(source),
       subtitleLangPreference: normalizeLangPreference(source.subtitleLangPreference),
       subtitleLangScope: normalizeSubtitleScope(source.subtitleLangScope),
+      lookupEnabled: source.lookupEnabled === true,
+      lookupSites: normalizeLookupSites(source.lookupSites),
     };
+  }
+
+  /**
+   * 划词站点名单：只接受 `https://host[:port]` 这种形态，统一去掉路径与末尾斜杠。
+   *
+   * 存 origin 而不是用户输入的原串，是因为后面三处都要用它：
+   * 申请 host 权限（`origin/*`）、动态注册内容脚本的 matches、以及"这一页在不在名单里"的判定。
+   * 存成同一个形状，这三处就不用各写一次解析。
+   */
+  function normalizeLookupSites(input) {
+    if (!Array.isArray(input)) return [];
+    const seen = new Set();
+    const sites = [];
+    for (const item of input) {
+      const origin = normalizeLookupOrigin(item);
+      if (!origin || seen.has(origin)) continue;
+      seen.add(origin);
+      sites.push(origin);
+      if (sites.length >= LIMITS.lookupSites.max) break;
+    }
+    return sites;
+  }
+
+  function normalizeLookupOrigin(input) {
+    const raw = String(input || "").trim();
+    if (!raw) return "";
+    let url;
+    try {
+      url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+    } catch (error) {
+      return "";
+    }
+    if (!/^https?:$/.test(url.protocol)) return "";
+    if (!url.hostname || url.hostname.includes(" ")) return "";
+    // 只保留 origin：路径、查询、锚点对权限申请没有意义，留着只会让同一个站点存成两条。
+    return url.port ? `${url.protocol}//${url.hostname}:${url.port}` : `${url.protocol}//${url.hostname}`;
   }
 
   function analysisChunkOptions(settings = {}) {
@@ -857,6 +906,8 @@ var BILI_SETTINGS = (() => {
     SUBTITLE_SCOPE_OPTIONS,
     normalizeSubtitleScope,
     subtitleScopeAllowed,
+    normalizeLookupSites,
+    normalizeLookupOrigin,
     languageInScope,
     EXTRA_HEADERS_LIMITS,
     FORBIDDEN_HEADERS,
