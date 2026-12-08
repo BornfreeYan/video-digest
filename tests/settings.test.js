@@ -639,9 +639,3 @@ test("划词范围模式：默认全站开启，黑名单与白名单都做规�
   assert.deepEqual(settings.normalize({}).lookupBlockedSites, []);
 });
 
-test("面板形态默认浮窗，非法值回落到浮窗", () => {
-  const settings = require("../settings.js");
-  assert.equal(settings.normalize({}).panelMode, "float");
-  assert.equal(settings.normalize({ panelMode: "split" }).panelMode, "split");
-  assert.equal(settings.normalize({ panelMode: "乱填" }).panelMode, "float");
-});

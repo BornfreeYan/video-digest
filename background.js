@@ -336,7 +336,13 @@ function setPagePanelLayout(patch) {
     const stored = await chrome.storage.local.get(PAGE_PANEL_LAYOUT_KEY);
     const old = stored[PAGE_PANEL_LAYOUT_KEY];
     const version = Number.isSafeInteger(old?.version) ? old.version + 1 : 1;
-    const layout = { ...normalizePagePanelLayout(old), ...patch, version };
+    // floatOnlyReset 标记：改动之后保存的布局都带它，一次性复位就不会再来第二遍。
+    const layout = {
+      ...normalizePagePanelLayout(old),
+      ...patch,
+      version,
+      floatOnlyReset: true,
+    };
     await chrome.storage.local.set({ [PAGE_PANEL_LAYOUT_KEY]: layout });
     const tabs = await new Promise(resolve => chrome.tabs.query({
       url: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
@@ -373,20 +379,14 @@ function isPanelHost(value) {
  * 视频标签页会让非活动标签页也长出一个浮层，切回来就与分屏叠在一起。
  * 没有 tabId 时退回到「当前活动标签页」，保持旧调用方（工具栏按钮）的行为。
  */
-function setPagePanelOpen(open, tabId = null) {
+function setPagePanelOpen(open) {
   const operation = pagePanelWrite.then(async () => {
     await chrome.storage.local.set({ [PAGE_PANEL_KEY]: open });
-    let targets = [];
-    if (Number.isInteger(tabId)) {
-      targets = [tabId];
-    } else {
-      const tabs = await new Promise(resolve => chrome.tabs.query({
-        url: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
-      }, resolve));
-      targets = tabs.filter(tab => isPanelHost(tab.url)).map(tab => tab.id);
-    }
-    await Promise.all(targets.map(id =>
-      chrome.tabs.sendMessage(id, { action: "pagePanelStateChanged", open }).catch(() => {}),
+    const tabs = await new Promise(resolve => chrome.tabs.query({
+      url: ["https://*.bilibili.com/*", "https://www.youtube.com/*"],
+    }, resolve));
+    await Promise.all(tabs.filter(tab => isPanelHost(tab.url)).map(tab =>
+      chrome.tabs.sendMessage(tab.id, { action: "pagePanelStateChanged", open }).catch(() => {}),
     ));
     return { success: true, open };
   });
@@ -608,88 +608,30 @@ async function clearStorageStore(storeName) {
     return { success: false, message: error?.message || "清空失败。" };
   }
 }
-// ============================================================
-// 面板形态：float（页内悬浮）/ split（浏览器侧边栏分屏）
-// ============================================================
-
-const SPLIT_PANEL_PATH = "sidepanel.html?split=1";
-
-// 当前处于分屏的标签页。这些页面的浮层状态一律按「关闭」回报，
-// 否则刷新后 restore() 会把别处存的 open=true 恢复成一个浮层，与分屏叠在一起。
-// service worker 重启会清空，下一次 tab 更新会重新登记。
-const splitTabs = new Set();
-
-function isVideoPageUrl(value) {
-  try {
-    const url = new URL(String(value || ""));
-    if (url.hostname === "www.youtube.com" || url.hostname === "youtube.com") {
-      return url.pathname === "/watch" || url.pathname.startsWith("/shorts/")
-        || url.pathname.startsWith("/embed/") || url.pathname.startsWith("/live/");
-    }
-    return url.hostname.endsWith("bilibili.com") && /\/video\/|\/list\//.test(url.pathname);
-  } catch (error) {
-    return false;
-  }
-}
-
-async function savePanelMode(mode) {
-  const next = mode === "split" ? "split" : "float";
-  const stored = await chrome.storage.local.get(BILI_SETTINGS.STORAGE_KEY);
-  const settings = BILI_SETTINGS.normalize({
-    ...stored[BILI_SETTINGS.STORAGE_KEY],
-    panelMode: next,
-  });
-  await chrome.storage.local.set({ [BILI_SETTINGS.STORAGE_KEY]: settings });
-  return { success: true, mode: next };
-}
 
 /**
- * 视频页按「记住的形态」预置侧边栏：
- * - split：给这个标签页启用分屏面板（用户切换回来时还在）；
- * - float：关掉该标签页的分屏，避免侧边栏占着位置。
- * 注意 setOptions 只决定"这个标签页有没有面板"，真正打开仍需用户手势
- * （chrome.sidePanel.open），所以这里不会凭空弹出一个面板。
+ * 一次性把面板布局复位。
+ *
+ * 之前的分屏会把视口压窄，浮层的坐标被 constrain 夹到页面中间并存了下来；
+ * 分屏功能移除后，这些「夹小过」的坐标没有意义了。复位一次让浮层回到右侧默认，
+ * 之后用户自己拖动的位置照常保存。
  */
-async function prepareSidePanelForTab(tabId, url) {
-  const sidePanel = globalThis.chrome?.sidePanel;
-  if (!sidePanel?.setOptions || !tabId) return { success: false };
-  const settings = await getSettings();
-  const split = settings.panelMode === "split" && isVideoPageUrl(url);
+async function resetPanelLayoutOnce() {
   try {
-    await sidePanel.setOptions({
-      tabId,
-      ...(split ? { path: SPLIT_PANEL_PATH } : {}),
-      enabled: split,
+    const stored = await chrome.storage.local.get(PAGE_PANEL_LAYOUT_KEY);
+    const layout = stored[PAGE_PANEL_LAYOUT_KEY];
+    if (!layout || layout.floatOnlyReset === true) return;
+    await chrome.storage.local.set({
+      [PAGE_PANEL_LAYOUT_KEY]: {
+        floatOnlyReset: true,
+        version: (Number(layout.version) || 0) + 1,
+      },
     });
-    if (split) {
-      splitTabs.add(tabId);
-      // 进了分屏就不要浮层：把这一页残留的浮层收掉。
-      chrome.tabs.sendMessage(tabId, { action: "pagePanelStateChanged", open: false }).catch(() => {});
-    } else {
-      splitTabs.delete(tabId);
-    }
-    return { success: true, split };
   } catch (error) {
-    return { success: false, message: error?.message || "" };
+    // 读不到就下次再说。
   }
 }
 
-// 侧边栏的默认状态必须是「关闭」：按标签页开启时，没有单独配置的标签页会
-// 回落到全局设置——全局若开着，切到 DeepSeek Harness 这类标签页也会看到面板。
-try {
-  chrome.sidePanel.setOptions({ enabled: false }).catch(() => {});
-} catch (error) {
-  // 测试环境没有 chrome.sidePanel，忽略。
-}
-
-try {
-  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-    if (changeInfo.status !== "complete" && !changeInfo.url) return;
-    prepareSidePanelForTab(tabId, tab?.url || "").catch(() => {});
-  });
-} catch (error) {
-  // 测试环境没有 chrome.tabs，忽略。
-}
 // service worker 每次唤醒都对齐一次：升级后名单还在，靠这句自动恢复注入。
 try {
   syncLookupScripts().catch(() => {});
@@ -722,13 +664,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: false });
         return false;
       }
-      setPagePanelOpen(message.open, message.tabId).then(sendResponse).catch(() => sendResponse({ success: false }));
+      setPagePanelOpen(message.open).then(sendResponse).catch(() => sendResponse({ success: false }));
     } else {
-      pagePanelWrite.then(() => chrome.storage.local.get([PAGE_PANEL_KEY, PAGE_PANEL_LAYOUT_KEY]))
-        .then(data => sendResponse({ success: true,
-          // 分屏中的标签页一律回报「浮层关闭」：否则刷新后会把别处存的 true
-          // 恢复成浮层，与分屏叠在一起。
-          open: splitTabs.has(sender?.tab?.id) ? false : data[PAGE_PANEL_KEY] === true,
+      pagePanelWrite.then(() => resetPanelLayoutOnce())
+        .then(() => chrome.storage.local.get([PAGE_PANEL_KEY, PAGE_PANEL_LAYOUT_KEY]))
+        .then(data => sendResponse({ success: true, open: data[PAGE_PANEL_KEY] === true,
           layout: { ...normalizePagePanelLayout(data[PAGE_PANEL_LAYOUT_KEY]), version: data[PAGE_PANEL_LAYOUT_KEY]?.version || 0 },
         }))
         .catch(() => sendResponse({ success: false }));
@@ -1014,12 +954,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // 存储与隐私（PRD §16.2）
   // ============================================================
 
-  if (message?.action === "setPanelMode") {
-    savePanelMode(message.mode)
-      .then(sendResponse)
-      .catch((error) => sendResponse({ success: false, message: error?.message || "" }));
-    return true;
-  }
 
   if (message?.action === "storageStats") {
     storageStats()

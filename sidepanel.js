@@ -299,76 +299,6 @@ function parseVideoUrl(url) {
   return match ? { platform: "youtube", videoId: match[1], page: 1 } : null;
 }
 
-// ============================================================
-// 面板形态：分屏 / 浮窗（PRD §16.1）
-// ============================================================
-
-const SPLIT_PANEL_PATH = "sidepanel.html?split=1";
-
-/** 当前这份文档是哪种形态：分屏文档 / 页内浮层 iframe / 直接打开的调试页。 */
-function panelContext() {
-  // 不用 URLSearchParams：测试用的 vm 上下文里没有这个全局对象，
-  // 而这个小判断在初始化阶段就会被调到。
-  const query = String(window.location?.search || "");
-  if (/[?&]split=1(?:&|$)/.test(query)) return "split";
-  if (/[?&]embedded=1(?:&|$)/.test(query)) return "float";
-  return "tab";
-}
-
-function syncPanelModeButton(context = panelContext()) {
-  const button = el("panelModeBtn");
-  if (!button) return;
-  const split = context === "split";
-  button.dataset.mode = split ? "split" : "float";
-  button.title = split ? "收进页内浮窗" : "切到浏览器侧边栏分屏";
-  button.setAttribute("aria-label", button.title);
-}
-
-/**
- * 切换形态。两种形态互斥：
- * - 分屏：给当前标签页启用侧边栏并打开，同时把页内浮层收起来（不销毁 iframe，
- *   正在跑的任务不中断）；
- * - 浮窗：关掉该标签页的侧边栏，再把页内浮层展开。
- * 会记住选择，下次打开视频页时后台按这个形态预置侧边栏。
- */
-async function switchPanelMode() {
-  if (!globalThis.chrome?.sidePanel) {
-    showToast("当前 Chrome 不支持侧边栏分屏。");
-    return;
-  }
-  const target = panelContext() === "split" ? "float" : "split";
-  const tab = await activeTab();
-  if (!tab?.id) {
-    showToast("没有找到当前标签页。");
-    return;
-  }
-
-  try {
-    if (target === "split") {
-      await chrome.sidePanel.setOptions({ tabId: tab.id, path: SPLIT_PANEL_PATH, enabled: true });
-      // open() 必须在用户手势里调用：这个点击就在同一个文档里，所以合规。
-      await chrome.sidePanel.open({ tabId: tab.id });
-      // 走后台把「浮层已收起」这个状态落库：只发一帧消息的话状态没变，
-      // 切回标签页时页内面板会自己重新展开，出现两个面板共存。
-      await sendToBackground({ action: "setPagePanelOpen", open: false, tabId: tab.id },
-        { idempotent: true }).catch(() => {});
-    } else {
-      // 先让后台广播「浮层展开」，再关分屏：关掉分屏会立刻销毁这份文档，
-      // 顺序反过来的话最后那条消息发不出去，页面上就什么都不剩了。
-      await sendToBackground({ action: "setPagePanelOpen", open: true, tabId: tab.id },
-        { idempotent: true }).catch(() => {});
-      // 状态里只有「开着」，恢复出来是小圆球；再发一条展开指令，
-      // 让面板直接以展开态回来，不用用户再点一次。
-      chrome.tabs.sendMessage(tab.id, { action: "pagePanelExpand" }).catch(() => {});
-      await chrome.sidePanel.setOptions({ tabId: tab.id, enabled: false });
-    }
-    syncPanelModeButton(target);
-    await sendToBackground({ action: "setPanelMode", mode: target }, { idempotent: true });
-    showToast(target === "split" ? "已切到分屏，可拖侧边栏边缘调宽度" : "已收回页内浮窗");
-  } catch (error) {
-    showToast(error?.message || "切换失败，请先点一下页面再试。");
-  }
-}
 let pagePanelHostId = null;
 
 async function activeTab() {
@@ -2805,7 +2735,6 @@ function setupEventListeners() {
   el("notesSearchInput").addEventListener("input", (event) => {
     applyNotesSearch(event.target.value);
   });
-  el("panelModeBtn").addEventListener("click", switchPanelMode);
   el("explainBtn").addEventListener("click", explainSelection);
   el("addNoteBtn").addEventListener("click", saveSelectionAsNote);
   el("explainClose").addEventListener("click", hideExplain);
@@ -2910,7 +2839,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   el("idleTitle").textContent = NO_VIDEO_TITLE;
   el("idleText").textContent = NO_VIDEO_TEXT;
   setupEventListeners();
-  syncPanelModeButton();
   setInterval(trackPlayback, POLL_INTERVAL_MS);
   await watchAppearance();
   await syncWithActiveTab();

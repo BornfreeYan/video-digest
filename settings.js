@@ -282,8 +282,7 @@ var BILI_SETTINGS = (() => {
     // 只在白名单内的语言里选轨；不在范围内就报错，而不是退回列表第一条
     // （那条路会挑中观众投稿的冷门语种）。
     subtitleLangScope: SUBTITLE_SCOPES.ZH_EN,
-    // 面板形态：float = 页内悬浮（默认）；split = 浏览器原生侧边栏分屏。
-    panelMode: "float",
+
     // 划词释义（PRD §15）：默认关闭，先静默，等用户明确开启。
     lookupEnabled: false,
     // 范围模式：all = 全站开启（用黑名单排除个别站点）；allowlist = 只在这些站点开启。
@@ -803,7 +802,7 @@ var BILI_SETTINGS = (() => {
       customReasoningEffort: normalizeCustomReasoningEffort(source),
       subtitleLangPreference: normalizeLangPreference(source.subtitleLangPreference),
       subtitleLangScope: normalizeSubtitleScope(source.subtitleLangScope),
-      panelMode: source.panelMode === "split" ? "split" : "float",
+
       lookupEnabled: source.lookupEnabled === true,
       lookupScope: source.lookupScope === LOOKUP_SCOPES.ALLOWLIST
         ? LOOKUP_SCOPES.ALLOWLIST
